@@ -5,6 +5,7 @@ extends SceneTree
 const Run = preload("res://run.gd")
 const Dungeon = preload("res://dungeon.gd")
 const Data = preload("res://data_registry.gd")
+const CavernLayout = preload("res://cavern_layout.gd")
 const Battlefield = preload("res://battlefield.gd")
 const OLD_FLOOR := 190.0
 
@@ -46,19 +47,27 @@ func _test() -> void:
 	var rooms := 0
 	var shapes := {}
 	var fills := {}                              ## 外形 → 地面占外框的几成 [最少, 最多]
-	var ratio := {"fight": [9.0, 0.0], "boss": [9.0, 0.0], "small": [9.0, 0.0]}
-	for seed_value in range(1, 61):
+	var ratio := {"fight": [9.0, 0.0], "small": [9.0, 0.0]}
+	for turn in 70:                              # 60 个种子的第 1 层，再抽 10 个种子看第 2、3 层
+		var seed_value := turn + 1 if turn < 60 else turn - 59
+		var floor_index := 0 if turn < 60 else 1 + turn % 2
 		var run := Run.new()
 		run.meta.persist = false
 		run.start(seed_value)
+		if floor_index > 0:
+			run._start_floor(floor_index)
 		var d := run.dungeon
+		_check(d.theme == 1 and not d.has_boss(), "Cobweb floors 1-3 must be free floors without a boss")
 		var here := {}
 		for i in d.rooms.size():
 			d.door_open = true
 			run._enter_room(i, d.center(i))
 			d.door_open = true
 			rooms += 1
-			var tag := "seed %d room %d" % [seed_value, i]
+			var tag := "seed %d floor %d room %d" % [seed_value, floor_index + 1, i]
+			_check(d.rooms[i].kind != Dungeon.Kind.BOSS, tag + " must not be a boss room")
+			if here.size() == 8:                 # 八种都用过一轮，才允许重复
+				here.clear()
 			var layout := d.layout
 			_check(layout != null, tag + " must be a cavern room")
 			shapes[layout.shape] = int(shapes.get(layout.shape, 0)) + 1
@@ -75,7 +84,7 @@ func _test() -> void:
 			var role := d._room_role(d.rooms[i])
 			var k := layout.floor_cells / OLD_FLOOR
 			ratio[role] = [minf(ratio[role][0], k), maxf(ratio[role][1], k)]
-			_check(k >= (3.0 if role == "boss" else 2.0) - 0.05 and k <= (4.0 if role == "boss" else 3.0) + 0.05, tag + " floor is %.2f x of the old room" % k)
+			_check(k >= 1.95 and k <= 3.05, tag + " floor is %.2f x of the old room" % k)
 			_check(not d.blocks_circle(d.center(), 40.0), tag + " center must be free")
 			_check(not d.blocks_circle(d.start_position(), 12.0) and not run._egg_blocks(d.start_position()), tag + " start must be free")
 			var walk := _reach(d, Run.PLAYER_RADIUS)
@@ -92,6 +101,7 @@ func _test() -> void:
 				d.enter(next)
 				_check(not d.blocks_circle(arrival, Run.PLAYER_RADIUS) and d.door_destination(arrival) == -1, tag + " arrival must be clear")
 				d.enter(i)
+			_check_growth(layout, tag)
 			for enemy in run.enemies:
 				_check(not d.blocks_circle(enemy.pos, enemy.radius), tag + " enemy in rock")
 				_check(walk.has(d.cell_at(enemy.pos)) or enemy.type == Run.EnemyType.BOSS, tag + " enemy unreachable")
@@ -104,6 +114,8 @@ func _test() -> void:
 	for shape: String in ["cross", "ring", "twin", "gallery"]:
 		_check(fills[shape][1] < 0.60, "%s must be carved deep enough to read: %s" % [shape, fills[shape]])
 	_check(shapes.size() == 8, "All shapes should appear, got %s" % [shapes.keys()])
+	_test_lair()
+	_test_old_boss_room()
 	_test_repeat()
 	_test_wake_and_chase()
 	_test_saves()
@@ -113,6 +125,98 @@ func _test() -> void:
 	else:
 		print("FAIL cavern_layout_test: %d failures" % failures)
 	quit(1 if failures > 0 else 0)
+
+
+## 卵、挂茧、菌瓣必须背靠北边的岩壁；带柄的蘑菇长在岩壁、石柱附近的地上，但不能贴着岩石
+func _check_growth(layout: Dungeon.CavernLayout.Layout, tag: String) -> void:
+	for item in layout.decor:
+		var pos: Vector2 = item.pos
+		var cell := Vector2i(pos.floor())
+		if item.kind in ["eggs", "eggs_wall", "mush_wall", "cocoon_hang"]:
+			_check(not layout.open(cell + Vector2i.UP) or not layout.open(cell), "%s %s at %s hangs in the open" % [tag, item.kind, pos])
+		elif item.kind in ["mushroom", "mushroom2", "mush_tree"]:
+			var near := false
+			for y in range(-2, 3):
+				for x in range(-2, 3):
+					var other := cell + Vector2i(x, y)
+					near = near or (not layout.open(other) and pos.distance_to(pos.clamp(Vector2(other), Vector2(other) + Vector2.ONE)) < 1.6)
+			for ob in layout.obstacles:
+				var area := Rect2(ob.area)
+				near = near or pos.distance_to(pos.clamp(area.position, area.end)) < 1.6
+			_check(near, "%s %s at %s grows in the open" % [tag, item.kind, pos])
+			_check(CavernLayout._off_rock(layout, pos), "%s %s at %s is stuck to the rock" % [tag, item.kind, pos])
+	for spot in layout.egg_spots:
+		_check(not layout.open(spot.position + Vector2i.UP), "%s big egg %s has no rock behind it" % [tag, spot])
+
+
+## 第 4 层：只有一间固定的正圆巨厅，每一局都一样；进出口通，正中的占位挡路
+func _test_lair() -> void:
+	var first := []
+	for seed_value in [3, 99]:
+		var run := Run.new()
+		run.meta.persist = false
+		run.start(seed_value)
+		_check(run.dungeon.floor_count() == 4 and run.dungeon.theme_order == [1, 1, 1, 1], "Cobweb must be 4 floors and nothing else")
+		run._start_floor(3)
+		var d := run.dungeon
+		_check(d.rooms.size() == 1 and d.rooms[0].lair and d.rooms[0].kind == Dungeon.Kind.BOSS and d.has_boss(), "Floor 4 must be the single lair")
+		var eggs := d.rooms[0].eggs.map(func(e: Dungeon.Egg) -> Array: return [e.pos, e.side])
+		var now := [d.size, d.tiles.duplicate(), d.layout.obstacles.duplicate(true), d.layout.decor.duplicate(true), eggs]
+		if first.is_empty():
+			first = now
+		_check(now == first, "The lair must not depend on the run seed")
+		var least := 99.0
+		var most := 0.0
+		for i in 72:                             # 从正中往四面量到岩壁
+			var way := Vector2.from_angle(i / 72.0 * TAU)
+			var far := 0.0
+			while d.layout.open(Vector2i((d.layout.heart + way * far).floor())):
+				far += 0.1
+			least = minf(least, far)
+			most = maxf(most, far)
+		_check(least > 17.0 and most - least < 3.0, "The lair must be round: radius %.1f to %.1f" % [least, most])
+		_check(run.enemies.is_empty() and d.door_open and d.rooms[0].cleared, "The lair has no fight yet")
+		_check(d.blocks_circle(d.center(), 12.0), "The stand-in must hold the middle")
+		var walk := {}
+		var queue: Array[Vector2i] = [d.cell_at(d.start_position())]
+		while not queue.is_empty():
+			var cell: Vector2i = queue.pop_back()
+			if walk.has(cell) or d.blocks_circle(Dungeon.ORIGIN + (Vector2(cell) + Vector2(0.5, 0.5)) * Dungeon.TILE_SIZE, Run.PLAYER_RADIUS):
+				continue
+			walk[cell] = true
+			for step: Vector2i in Dungeon.DIRECTIONS:
+				queue.append(cell + step)
+		_check(walk.size() > d.layout.floor_cells * 0.75 and walk.has(d.cell_at(d.lair_point("exit"))), "The lair exit must be reachable: %d of %d" % [walk.size(), d.layout.floor_cells])
+		_check_growth(d.layout, "lair")
+		var saved: Dictionary = JSON.parse_string(JSON.stringify(d.to_save_dict()))
+		var back := Dungeon.new()
+		_check(back.from_save_dict(saved) and back.rooms[0].lair and back.tiles == d.tiles and back.layout.decor == d.layout.decor, "Lair save must restore the same room")
+		run.player.pos = d.lair_point("exit")
+		run.tick(Run.DT, Vector2.ZERO, Vector2.ZERO, false, false, false, false, false, 0)
+		_check(run.mode == Run.Mode.WIN and run.dungeon.theme == 1, "The lair exit must finish the run")
+		print("lair radius %.1f-%.1f, floor %d, walkable %d" % [least, most, d.layout.floor_cells if d.layout != null else 0, walk.size()])
+
+
+## 改版前的存档里，蛛巢还是一层、Boss 房是普通大房间：照旧刷 Boss，打完就回小镇
+func _test_old_boss_room() -> void:
+	var run := Run.new()
+	run.meta.persist = false
+	run.start(5)
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(run.dungeon.to_save_dict()))
+	var same := Dungeon.new()
+	_check(run.dungeon.gate > 0 and same.from_save_dict(saved) and same.gate == run.dungeon.gate, "The gate room must survive a save")
+	saved.erase("gate")
+	saved.theme_order = [1, 0, 0, 0, 2, 3, 4, 5, 6]
+	saved.rooms[-1].kind = Dungeon.Kind.BOSS
+	saved.rooms[-1].spawned = false
+	for room: Dictionary in saved.rooms:
+		room.erase("lair")
+	_check(run.dungeon.from_save_dict(saved) and run.dungeon.has_boss() and run.dungeon.floor_count() == 1 and run.dungeon.gate == -1, "Old saves must end with the dungeon they are in")
+	run._enter_room(run.dungeon.rooms.size() - 1, run.dungeon.center(run.dungeon.rooms.size() - 1))
+	_check(run.enemies.size() == 1 and run.enemies[0].type == Run.EnemyType.BOSS, "Old boss rooms must still spawn the boss")
+	saved.depth = 2                              # 旧路线打到血石第 2 层：打完血石就到头
+	saved.theme = 0
+	_check(run.dungeon.from_save_dict(saved) and run.dungeon.theme_order == [1, 0, 0, 0] and not run.dungeon.has_boss(), "Old mid-route saves must stop after their dungeon")
 
 
 func _snapshot(seed_value: int) -> Array:

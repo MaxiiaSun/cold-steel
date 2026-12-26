@@ -4,8 +4,10 @@
   "themes": [
     {
       "id": "bloodstone",
+      "tier": 1,
       "name": "血石地窟",
       "boss_name": "屠夫",
+      "floors": 3,
       "wall_material": "stone",
       "egg_material": "chitin",
       "blockers": []
@@ -13,20 +15,47 @@
     {
       "id": "cobweb",
       "name": "蛛巢深渊",
-      "boss_name": "卵囊母蛛",
+      "boss_name": "蜘蛛母后",
+      "floors": 4,
       "wall_material": "stone",
       "egg_material": "chitin",
       "blockers": [[5, 3, 2, 2], [14, 3, 2, 2], [7, 8, 2, 2], [12, 8, 2, 2]],
-      "spawn_budget": [8, 25],
-      "spawns": [
-        {"enemy": "spider_basic", "weight": 6},
-        {"enemy": "spider_venom", "weight": 2, "max": 3},
-        {"enemy": "spider_silk", "weight": 2, "max": 2},
-        {"enemy": "spider_fire", "weight": 1.5, "max": 2},
-        {"enemy": "spider_rock", "weight": 1.5, "max": 2}
+      "floor_rules": [
+        {
+          "rooms": [6, 8], "grid": [5, 4], "reach": 0.65, "branch": 0.4, "loops": [0, 0],
+          "specials": {"treasure": 1, "rest": 1, "event": 1},
+          "spawn_budget": [8, 10],
+          "spawns": [
+            {"enemy": "spider_basic", "weight": 6},
+            {"enemy": "spider_venom", "weight": 2, "max": 3}
+          ]
+        },
+        {
+          "rooms": [10, 15], "grid": [7, 4], "reach": 0.65, "branch": 0.4, "loops": [0, 1],
+          "specials": {"treasure": 1, "shop": 1, "rest": 1, "event": 1},
+          "spawn_budget": [12, 17],
+          "spawns": [
+            {"enemy": "spider_basic", "weight": 6},
+            {"enemy": "spider_venom", "weight": 2, "max": 4},
+            {"enemy": "spider_silk", "weight": 2, "max": 3},
+            {"enemy": "spider_fire", "weight": 1.5, "max": 3}
+          ]
+        },
+        {
+          "rooms": [18, 24], "grid": [9, 5], "reach": 0.65, "branch": 0.4, "loops": [1, 2],
+          "specials": {"treasure": 2, "shop": 1, "rest": 2, "event": 2},
+          "spawn_budget": [18, 25],
+          "spawns": [
+            {"enemy": "spider_basic", "weight": 6},
+            {"enemy": "spider_venom", "weight": 2, "max": 6},
+            {"enemy": "spider_silk", "weight": 2, "max": 4},
+            {"enemy": "spider_fire", "weight": 1.5, "max": 4},
+            {"enemy": "spider_rock", "weight": 1.5, "max": 4}
+          ]
+        }
       ],
       "cavern": {
-        "_doc": "HD-2D 大房间，格局由种子生成（cavern_layout.gd）。width/height 为房间外框格数；floor 为地面格数范围（旧房间是 190 格，普通房 2～3 倍、Boss 房 3～4 倍）；clear 为房间中心不放挡路物的椭圆半径；mounds 为房间中部的岩丘数量；roomy 为要求大片空地连通，免得 Boss 卡在窄缝里；gap 为挡路物四周至少空几格（默认 2）；gardens 为苔藓花圃数量，garden_density 为每平方格半径长几株；cells_per_* 为平均多少格地面放一件，越小越密；center 为按房间用途摆在中心附近的摆件 [种类, x, y]。wake_distance 为怪物察觉玩家的距离（像素）。",
+        "_doc": "HD-2D 大房间，格局由种子生成（cavern_layout.gd）。width/height 为房间外框格数；floor 为地面格数范围（旧房间是 190 格，普通房 2～3 倍、Boss 房 3～4 倍）；clear 为房间中心不放挡路物的椭圆半径；mounds 为房间中部的岩丘数量；roomy 为要求大片空地连通，免得 Boss 卡在窄缝里；gap 为挡路物四周至少空几格（默认 2）；gardens 为苔藓花圃数量，garden_density 为每平方格半径长几株；cells_per_* 为平均多少格地面放一件，越小越密；nests 为母蛛的巢有几处（都在北边岩壁下，卵、茧、尸骨往这里聚），egg_nooks 为留几处岩壁根给小卵；damp 为岩壁多潮才成片长菌菇（-1～1，越小越多）；center 为按房间用途摆在中心附近的摆件 [种类, x, y]。wake_distance 为怪物察觉玩家的距离（像素）。",
         "wake_distance": 330,
         "wake_group": 130,
         "egg_extra": [1, 3],
@@ -40,18 +69,40 @@
           "bend": {"grow": [1.06, 1.08], "boss": true, "roomy_share": 0.55},
           "ring": {"grow": [1.14, 1.22], "mounds": [0, 0], "boss": true, "roomy_share": 0.35},
           "twin": {"grow": [1.28, 1.16], "mounds": [1, 2]},
-          "gallery": {"grow": [1.36, 1.28], "mounds": [0, 0]}
+          "gallery": {"grow": [1.36, 1.28], "mounds": [0, 0]},
+          "round": {"grow": [1.0, 1.0]}
         },
         "rooms": {
-          "fight": {"width": [32, 37], "height": [19, 22], "floor": [380, 570], "clear": [4.5, 3.6], "mounds": [2, 4], "cells_per_solid": 40, "cells_per_egg_spot": 95, "gardens": [3, 5], "garden_density": 7.0, "cells_per_ground": 16, "pools": [1, 3], "corner_webs": 0.75, "wall_webs": 0.16, "edge_density": 0.7},
-          "small": {"width": [32, 35], "height": [19, 21], "floor": [380, 480], "clear": [5.0, 4.0], "mounds": [1, 2], "cells_per_solid": 42, "cells_per_egg_spot": 130, "gardens": [3, 5], "garden_density": 7.0, "cells_per_ground": 16, "pools": [1, 2], "corner_webs": 0.7, "wall_webs": 0.14, "edge_density": 0.7},
-          "boss": {"roomy": true, "gap": 3, "width": [40, 44], "height": [23, 25], "floor": [570, 760], "clear": [7.0, 5.0], "mounds": [2, 4], "cells_per_solid": 64, "cells_per_egg_spot": 95, "gardens": [3, 5], "garden_density": 7.0, "cells_per_ground": 16, "pools": [2, 4], "corner_webs": 0.95, "wall_webs": 0.26, "edge_density": 0.7}
+          "fight": {"width": [32, 37], "height": [19, 22], "floor": [380, 570], "clear": [4.5, 3.6], "mounds": [2, 4], "cells_per_solid": 40, "cells_per_egg_spot": 95, "egg_nooks": 7, "nests": [2, 3], "damp": 0.05, "gardens": [3, 5], "garden_density": 7.0, "cells_per_ground": 20, "pools": [1, 3], "corner_webs": 0.75, "wall_webs": 0.16, "edge_density": 0.7},
+          "small": {"width": [32, 35], "height": [19, 21], "floor": [380, 480], "clear": [5.0, 4.0], "mounds": [1, 2], "cells_per_solid": 42, "cells_per_egg_spot": 130, "egg_nooks": 7, "nests": [1, 2], "damp": 0.05, "gardens": [3, 5], "garden_density": 7.0, "cells_per_ground": 20, "pools": [1, 2], "corner_webs": 0.7, "wall_webs": 0.14, "edge_density": 0.7},
+          "boss": {"roomy": true, "gap": 3, "width": [40, 44], "height": [23, 25], "floor": [570, 760], "clear": [7.0, 5.0], "mounds": [2, 4], "cells_per_solid": 64, "cells_per_egg_spot": 95, "egg_nooks": 7, "nests": [3, 4], "damp": 0.05, "gardens": [3, 5], "garden_density": 7.0, "cells_per_ground": 20, "pools": [2, 4], "corner_webs": 0.95, "wall_webs": 0.26, "edge_density": 0.7},
+          "lair": {"gap": 2, "width": [41, 41], "height": [41, 41], "floor": [1000, 1250], "clear": [10.5, 10.5], "mounds": [0, 0], "cells_per_solid": 75, "cells_per_egg_spot": 140, "egg_nooks": 8, "nests": [6, 6], "damp": 0.0, "gardens": [0, 0], "garden_density": 5.0, "cells_per_ground": 26, "pools": [0, 0], "corner_webs": 0.95, "wall_webs": 0.4, "edge_density": 0.7}
+        },
+        "lair": {
+          "_doc": "主题末层：整层只有这一间固定的正圆巨厅。正中的 queen 是蜘蛛母后的占位：造型、动画、机制都没做，只占住位置和碰撞。seed 写死，所以每一局都一样，不受本局种子影响；尺寸和疏密在 rooms.lair。start / exit 为进房和出口的位置，离房间中心几格；eggs 为能打碎的卵有几个；set 为写死位置的挡路大件 [种类, 左上角 x, y, 宽, 高, 脚边散哪一组小件]；solids 为靠岩壁随机长的只从这几种里抽；slabs 为神殿石板 [x, y, 半径]；center 为不挡路的摆件。母后做好之前，进房就算清完、出口开着（run.gd 的 _enter_room）",
+          "seed": 4,
+          "start": [0, 13.5],
+          "exit": [0, -12.5],
+          "eggs": 12,
+          "solids": ["cocoon", "crystal", "crystal2"],
+          "set": [
+            ["queen", -5, -1, 10, 3], ["brood", 5, -2, 4, 2], ["brood_low", 5, 0, 4, 2], ["brood_low", -4, -5, 3, 1], ["brood_low", 8, -9, 3, 1], ["brood_low", -11, -9, 3, 1], ["brood_low", -9, 7, 3, 1], ["brood_low", 7, 7, 3, 1],
+            ["pillar", -13, -6, 2, 1, "stone"], ["pillar", 11, -6, 2, 1, "stone"],
+            ["pillar", -7, -12, 2, 1, "stone"], ["pillar", 5, -12, 2, 1, "stone"],
+            ["pillar_low", -13, 5, 2, 1, "stone"], ["pillar_low", 11, 5, 2, 1, "stone"],
+            ["pillar_low", -7, 11, 2, 1, "stone"], ["pillar_low", 5, 11, 2, 1, "stone"],
+            ["mush_tree", -16, 0, 1, 1, "damp"], ["mush_tree", 15, 0, 1, 1, "damp"],
+            ["mush_tree", -11, 11, 1, 1, "damp"], ["mush_tree", 11, 11, 1, 1, "damp"]
+          ],
+          "slabs": [[0, 0.5, 12.5], [0, 13.5, 4.5], [0, -13.5, 4.0]],
+          "center": [["web_lair", 0, 0.5], ["bones", -6.6, 1.6], ["husk", -7.4, 0.2], ["bones", -5.4, 2.7], ["cocoon_low", -7.0, 3.3], ["shells", 8.8, 2.6], ["shells", 6.2, 3.2], ["husk", -8.6, 2.1],
+            ["web_floor", -11.5, -5.2], ["web_floor", 12.4, -5.0], ["web_floor", -6, -11], ["web_floor", 6.2, -11], ["web_floor", -12, 6], ["web_floor", 12, 6]]
         },
         "center": {
           "boss": [["web_floor_big", 0, 0]],
-          "treasure": [["web_floor_big", 0, 0], ["bones", -2.6, 1.2], ["eggs", 2.7, -0.9]],
+          "treasure": [["web_floor_big", 0, 0], ["bones", -2.6, 1.2]],
           "shop": [["camp", -3.9, -1.6], ["camp", 3.9, -1.6]],
-          "rest": [["camp", -2.1, -1.0], ["bones", 2.3, 0.9]],
+          "rest": [["camp", -2.1, -1.0], ["urns", 2.3, 0.9]],
           "event": [["web_floor_big", 0, 0], ["altar", 0, -2.6]]
         },
         "fixtures": {
@@ -76,46 +127,41 @@
           "bell": {"hp": 1, "radius": 11}, "fern": {"hp": 1, "radius": 12}, "grass": {"hp": 1, "radius": 11}
         },
         "props": {
-          "_doc": "weight 为抽中权重；同一间房里某种每摆一件，它的权重就除以（已有件数 + 1），免得一种东西反复出现",
+          "_doc": "weight 为抽中权重；同一间房里某种每摆一件，它的权重就除以（已有件数 + 1），免得一种东西反复出现。solid 挡路：by 为要靠着岩壁长（nest 挨着巢，rock 避开巢），没有则立在空地上；foot 为脚边散哪一组小件。nest 巢里的地面，damp 潮湿的岩壁根（菌菇只长在这里和石柱、岩石脚边），edge 其余岩壁根，wall 高处岩面，garden 花圃，ground 空地",
           "solid": {
-            "column": {"weight": 3, "size": [2, 1]},
-            "stalag": {"weight": 2, "size": [2, 1]},
-            "stalag2": {"weight": 2, "size": [1, 1]},
-            "cocoon": {"weight": 2, "size": [1, 1]},
-            "mush_tree": {"weight": 2, "size": [1, 1]},
-            "crystal": {"weight": 1.5, "size": [1, 1]},
-            "crystal2": {"weight": 1.5, "size": [1, 1]},
-            "idol": {"weight": 1.5, "size": [2, 2]},
-            "stele": {"weight": 2, "size": [1, 1]},
-            "coffin": {"weight": 2, "size": [2, 1]},
-            "blocks": {"weight": 2, "size": [2, 1]},
-            "cage": {"weight": 1.5, "size": [1, 1]},
-            "ribs": {"weight": 1.5, "size": [2, 1]},
+            "column": {"weight": 3, "size": [2, 1], "foot": "stone"},
+            "stalag": {"weight": 2, "size": [2, 1], "foot": "stone"},
+            "stalag2": {"weight": 2, "size": [1, 1], "foot": "stone"},
+            "cocoon": {"weight": 2.5, "size": [1, 1], "by": "nest"},
+            "mush_tree": {"weight": 2, "size": [1, 1], "foot": "damp"},
+            "crystal": {"weight": 1.5, "size": [1, 1], "by": "rock"},
+            "crystal2": {"weight": 1.5, "size": [1, 1], "by": "rock"},
+            "idol": {"weight": 1.5, "size": [2, 2], "foot": "shrine"},
+            "stele": {"weight": 2, "size": [1, 1], "foot": "shrine"},
+            "coffin": {"weight": 2, "size": [2, 1], "foot": "shrine"},
+            "blocks": {"weight": 2, "size": [2, 1], "foot": "stone"},
+            "cage": {"weight": 1.5, "size": [1, 1], "foot": "prey"},
+            "ribs": {"weight": 1.5, "size": [2, 1], "foot": "prey"},
             "brazier": {"weight": 2.5, "size": [1, 1]}
           },
           "foot": {
-            "rocks": {"weight": 3}, "spikes": {"weight": 2}, "grass": {"weight": 3}, "candles": {"weight": 2}, "bones": {"weight": 2}, "fern": {"weight": 1.5},
-            "mushroom2": {"weight": 1.5}, "urns": {"weight": 1}, "shells": {"weight": 1}
+            "stone": {"rocks": {"weight": 3}, "mushroom2": {"weight": 2}, "mushroom": {"weight": 1.5}, "grass": {"weight": 2}, "fern": {"weight": 1.5}, "spikes": {"weight": 1}},
+            "damp": {"mushroom": {"weight": 2}, "mushroom2": {"weight": 2}, "grass": {"weight": 2}, "fern": {"weight": 1}},
+            "shrine": {"candles": {"weight": 3}, "urns": {"weight": 2.5}, "rocks": {"weight": 2}, "grass": {"weight": 1}},
+            "prey": {"bones": {"weight": 3}, "rocks": {"weight": 2}, "grass": {"weight": 1}}
           },
-          "garden": {
-            "grass": {"weight": 10}, "fern": {"weight": 4}, "bell": {"weight": 1.6}, "mushroom": {"weight": 0.8}, "mushroom2": {"weight": 1}, "rocks": {"weight": 0.6}
-          },
-          "edge": {
-            "rocks": {"weight": 5}, "spikes": {"weight": 6}, "fern": {"weight": 3}, "roots": {"weight": 2},
-            "mushroom": {"weight": 2}, "mushroom2": {"weight": 2}, "eggs": {"weight": 1},
-            "grass": {"weight": 3}, "bell": {"weight": 1.5}, "urns": {"weight": 2}, "candles": {"weight": 1.5},
-            "bones": {"weight": 1.5}, "cocoon_low": {"weight": 1}, "fallen": {"weight": 1}
-          },
-          "wall": {"web_round": {"weight": 2}, "web_sheet": {"weight": 2}, "cocoon_hang": {"weight": 1}},
-          "ground": {
-            "bones": {"weight": 4}, "web_floor": {"weight": 1}, "grass": {"weight": 3}, "fern": {"weight": 1.5}, "rocks": {"weight": 2}, "spikes": {"weight": 2},
-            "mushroom2": {"weight": 1.5}, "husk": {"weight": 1}, "shells": {"weight": 1}, "fallen": {"weight": 1.5}, "candles": {"weight": 1}, "bell": {"weight": 1}
-          }
+          "nest": {"bones": {"weight": 3}, "husk": {"weight": 2}, "shells": {"weight": 2.5}, "cocoon_low": {"weight": 2}, "eggs": {"weight": 1.5}, "rocks": {"weight": 1}},
+          "damp": {"mushroom": {"weight": 4}, "mushroom2": {"weight": 4}, "fern": {"weight": 2}, "grass": {"weight": 2}, "bell": {"weight": 1}, "rocks": {"weight": 2}},
+          "edge": {"rocks": {"weight": 6}, "spikes": {"weight": 6}, "roots": {"weight": 2}, "fern": {"weight": 2}, "grass": {"weight": 3}, "fallen": {"weight": 1.5}},
+          "wall": {"web_round": {"weight": 2}, "web_sheet": {"weight": 2}},
+          "garden": {"grass": {"weight": 10}, "fern": {"weight": 4}, "bell": {"weight": 1.6}, "rocks": {"weight": 0.6}},
+          "ground": {"rocks": {"weight": 4}, "grass": {"weight": 4}, "bones": {"weight": 1.5}, "fern": {"weight": 1}, "spikes": {"weight": 1}}
         }
       }
     },
     {
       "id": "ossuary",
+      "tier": 4,
       "name": "枯骨祭坛",
       "boss_name": "",
       "wall_material": "bone",
@@ -124,6 +170,7 @@
     },
     {
       "id": "forge",
+      "tier": 5,
       "name": "熔铁铸庭",
       "boss_name": "",
       "wall_material": "metal",
@@ -132,6 +179,7 @@
     },
     {
       "id": "silk",
+      "tier": 6,
       "name": "丝网回廊",
       "boss_name": "",
       "wall_material": "wood",
@@ -140,6 +188,7 @@
     },
     {
       "id": "throne",
+      "tier": 7,
       "name": "无冠王庭",
       "boss_name": "",
       "wall_material": "stone",
@@ -148,6 +197,7 @@
     },
     {
       "id": "blade",
+      "tier": 8,
       "name": "残刃之底",
       "boss_name": "",
       "wall_material": "metal",

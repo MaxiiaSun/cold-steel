@@ -1169,26 +1169,26 @@ func _draw_breath_bar(bar: Rect2, value: float, color: Color, title: String) -> 
 		Color(1.0, 1.0, 1.0, 0.6), 1)
 
 func _draw_minimap() -> void:
-	var anchor := Vector2(754, 96)
-	const STEP := Vector2(20, 16)
-	_panel(Rect2(anchor - Vector2(10, 10), Vector2(106, 52)))
-	for i in run.dungeon.rooms.size():
-		var room = run.dungeon.rooms[i]
-		var center := anchor + Vector2(room.cell) * STEP
-		for link: int in room.links:
-			if link <= i:
-				continue
-			var neighbor = run.dungeon.rooms[link]
-			var color := Color("#665a78") if room.visited and neighbor.visited else EDGE
-			hud.draw_line(center, anchor + Vector2(neighbor.cell) * STEP, color, 2)
-	for i in run.dungeon.rooms.size():
-		var room = run.dungeon.rooms[i]
-		var center := anchor + Vector2(room.cell) * STEP
-		var rect := Rect2(center - Vector2(5, 4), Vector2(10, 8))
-		var color: Color = ROOM_COLORS[room.kind]
-		if not room.visited:
-			color = color.darkened(0.50)
-		hud.draw_rect(rect, color)
+	# 只画去过的房间；右上角对齐，去过的地方多了格子缩小、框往左下长
+	var rooms: Array = run.dungeon.rooms
+	var seen: Dictionary = run.dungeon.seen_map()
+	var used: Rect2 = seen.area
+	var small := used.size.x <= 4.0 and used.size.y <= 2.0
+	var STEP := Vector2(20, 16) if small else Vector2(15, 12)
+	var half := Vector2(5, 4) if small else Vector2(4, 3)
+	var frame := (used.size * STEP + Vector2(20, 20)).max(Vector2(106, 52))
+	var panel := Rect2((850.0 if touch == null else 824.0) - frame.x, 86.0, frame.x, frame.y)     # 手机上让开暂停键
+	var anchor := panel.get_center() - used.get_center() * STEP
+	_panel(panel)
+	for link: Array in seen.links:
+		hud.draw_line(anchor + Vector2(rooms[link[0]].cell) * STEP, anchor + Vector2(rooms[link[1]].cell) * STEP, Color("#665a78"), 2)
+	for way: Array in seen.exits:                # 没走过的门只露个头
+		var from := anchor + Vector2(rooms[way[0]].cell) * STEP
+		hud.draw_line(from, from + Vector2(way[1]) * STEP * 0.45, Color("#665a78"), 2)
+	for i: int in seen.rooms:
+		var center := anchor + Vector2(rooms[i].cell) * STEP
+		var rect := Rect2(center - half, half * 2.0)
+		hud.draw_rect(rect, ROOM_COLORS[4 if i == run.dungeon.gate else rooms[i].kind])
 		if i == run.dungeon.index:
 			hud.draw_rect(rect.grow(2), TEXT, false, 1)
 
@@ -2135,7 +2135,7 @@ func _draw_pc_slots(shift_x: float, alpha: float) -> void:
 					detail = "再次点击/确认以覆盖清空" if is_zh else "CLICK AGAIN TO OVERWRITE"
 					detail_col = Color(0.96, 0.78, 0.42, alpha)
 				else:
-					detail = ("最深 %d 层 · 登顶 %d · 斩杀 %d" % [best_f, wins, total_k]) if is_zh \
+					detail = ("最深 %d 层 · 通关 %d · 斩杀 %d" % [best_f, wins, total_k]) if is_zh \
 						else ("FL %d · WINS %d · KILLS %d" % [best_f, wins, total_k])
 		else:
 			badge = "空槽位" if is_zh else "EMPTY"
@@ -2216,7 +2216,7 @@ func _draw_mobile_slots(shift_x: float, alpha: float) -> void:
 			sub = ("Lv.%d · 房间 %d/%d · %d 烬" % [int(info.get("crash_level", 1)), int(info.get("crash_cleared", 0)), int(info.get("crash_total_rooms", 0)), int(info.get("ember", 0))]) if is_zh \
 				else ("Lv.%d · RM %d/%d · %d EMB" % [int(info.get("crash_level", 1)), int(info.get("crash_cleared", 0)), int(info.get("crash_total_rooms", 0)), int(info.get("ember", 0))])
 		elif exists:
-			sub = ("最深 %d 层 · 登顶 %d · 斩杀 %d" % [int(info.get("best_floor", 0)), int(info.get("wins", 0)), int(info.get("kills", 0))]) if is_zh \
+			sub = ("最深 %d 层 · 通关 %d · 斩杀 %d" % [int(info.get("best_floor", 0)), int(info.get("wins", 0)), int(info.get("kills", 0))]) if is_zh \
 				else ("FL %d · WINS %d · KILLS %d" % [int(info.get("best_floor", 0)), int(info.get("wins", 0)), int(info.get("kills", 0))])
 		else:
 			sub = ("轻触创建全新存档" if is_new else "无存档数据") if is_zh else ("TAP TO CREATE" if is_new else "NO DATA")
@@ -2375,7 +2375,7 @@ func _draw_meta() -> void:
 	hud.draw_rect(Rect2(Vector2.ZERO, SIZE), Color("#12101a"))
 	_center("血脉传承", Vector2(480, 48), 34, TEXT)
 	_center("余烬 %d" % run.meta.ember, Vector2(480, 80), 20, GOLD)
-	_center("登顶 %d 次  ·  最深第 %d 层  ·  累计斩杀 %d" % [
+	_center("通关 %d 次  ·  最深第 %d 层  ·  累计斩杀 %d" % [
 		int(run.meta.stats.get("wins", 0)), int(run.meta.stats.get("best_floor", 0)),
 		int(run.meta.stats.get("kills", 0))], Vector2(480, 102), 14, MUTED)
 	var nodes := Data.meta_nodes()
@@ -2490,8 +2490,8 @@ func _draw_branch() -> void:
 func _draw_results() -> void:
 	_overlay()
 	_panel(Rect2(312, 161, 336, 283))
-	_center("登顶" if run.mode == Run.Mode.WIN else "刀折", Vector2(480, 230), 42, GOLD)
-	_center("第 %d 层  ·  斩杀 %d  ·  Lv.%d" % [run.dungeon.depth + 1, run.kills, run.player.level],
+	_center("通关" if run.mode == Run.Mode.WIN else "刀折", Vector2(480, 230), 42, GOLD)
+	_center("%s 第 %d 层  ·  斩杀 %d  ·  Lv.%d" % [Data.theme_name(run.dungeon.theme), run.dungeon.depth + 1, run.kills, run.player.level],
 		Vector2(480, 293), 18, TEXT)
 	var seconds := int(run.time)
 	_center("用时 %02d:%02d" % [floori(seconds / 60.0), seconds % 60], Vector2(480, 334), 18, MUTED)
@@ -2655,7 +2655,7 @@ func _on_city_point(id: String, tab: int) -> void:
 	pc_hub.visible = true
 
 
-## 主城里没有对应建筑的功能（传承、招式、区域），主角留在原地打开
+## 主城里没有对应建筑的功能（传承、招式、副本），主角留在原地打开
 func _on_city_panel(tab: int) -> void:
 	city.focus_tab(maxi(tab, 0))
 	pc_hub.open(false, tab)

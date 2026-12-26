@@ -342,7 +342,7 @@ func take_daily_win_bonus() -> int:
 	stats["last_win_day"] = today
 	return int(Data.meta_settle().daily_win_ember)
 
-# 结算：登顶全额保留，刀折只留 death_keep 比例；余烬掌控节点再加成
+# 结算：通关全额保留，刀折只留 death_keep 比例；余烬掌控节点再加成
 func settle(earned: int, won: bool, floor_reached: int, run_kills: int) -> int:
 	var settle_cfg := Data.meta_settle()
 	var mult := 1.0 + float(settle_cfg.ember_control_bonus) if level_of(settle_cfg.ember_control_node) > 0 else 1.0

@@ -15,6 +15,14 @@ func _check(condition: bool, description: String) -> void:
 		failures += 1
 		push_error(description)
 
+## 每个副本的每一层：x 是主题，y 是层
+func _stops() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for theme in Dungeon.CANONICAL_THEMES:
+		for depth in Data.theme_floors(theme):
+			out.append(Vector2i(theme, depth))
+	return out
+
 func _press(action: StringName) -> void:
 	var event := InputEventAction.new()
 	event.action = action
@@ -333,8 +341,10 @@ func _test_doors() -> int:
 			enemy.hp = 0.0
 		run.tick(Run.DT, Vector2.ZERO, Vector2.ZERO, false, false, false, false, false, 0)
 		_check(run.dungeon.door_open, "Clearing the opening room should unlock it")
-		for depth in run.dungeon.floor_count():
+		for stop in _stops():
+			var depth := stop.y
 			var dungeon := run.dungeon
+			dungeon.forced_start_theme = stop.x
 			dungeon.generate(depth, run.rng)
 			for room_index in dungeon.rooms.size():
 				dungeon.enter(room_index)
@@ -382,14 +392,16 @@ func _test_progression() -> void:
 		"Room transition must spawn on the inside of the door connected to the previous room")
 	if run.mode == Run.Mode.EVENT:
 		_step(run, true)
-	var bloodstone_floors := 0
-	for depth in run.dungeon.floor_count():
-		if depth == 0:
-			_check(run.dungeon.theme == 1 and run.dungeon.has_boss(), "Floor 1 must be Cobweb with boss")
-		else:
-			_check(run.dungeon.theme != 1, "Cobweb must only appear on floor 1")
-		if run.dungeon.theme == 0:
-			bloodstone_floors += 1
+	for stop in _stops():
+		var depth := stop.y
+		var last: bool = depth == Data.theme_floors(stop.x) - 1
+		if depth == 0:                       # 每个副本单独开一局
+			run.start(1337, stop.x)
+			for enemy in run.enemies:
+				enemy.hp = 0.0
+			_step(run)
+		_check(run.dungeon.theme == stop.x and run.dungeon.depth == depth, "A dungeon must never lead into another one")
+		_check(run.dungeon.has_boss() == last, "Only the last floor of a dungeon has a boss")
 		for i in run.dungeon.rooms.size():
 			if run.dungeon.rooms[i].kind == Dungeon.Kind.TREASURE:
 				run._enter_room(i, run.dungeon.center(i))
@@ -422,12 +434,13 @@ func _test_progression() -> void:
 				_check(run.dungeon.rooms[i].pickups.size() == 4, "Reentering should keep remaining shop items")
 				break
 		if not run.dungeon.has_boss():
+			_check(not run._floor_has_gate(), "The gate must stay shut until its room is cleared")
 			var gate_room := -1
 			var gate_pos := Vector2.ZERO
 			for i in run.dungeon.rooms.size():
 				var r := run.dungeon.rooms[i]
-				_check(r.kind != Dungeon.Kind.BOSS, "Bloodstone floors 1-2 must not spawn a BOSS room")
-				if r.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT] and not r.cleared:
+				_check(r.kind != Dungeon.Kind.BOSS, "Floors before the last of a region must not spawn a BOSS room")
+				if r.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT] and not r.cleared and run.dungeon.gate in [-1, i]:     # 门固定的层只清那一间
 					run._enter_room(i, Dungeon.START)
 					while not r.cleared:
 						for enemy in run.enemies:
@@ -441,10 +454,14 @@ func _test_progression() -> void:
 						if int(pickup.item) == Run.Pickup.GATE:
 							gate_room = i
 							gate_pos = pickup.pos
-			_check(gate_room >= 0, "Clearing all combat rooms on floors 1-2 must spawn a gate")
+			_check(gate_room >= 0 and run.dungeon.gate in [-1, gate_room], "Clearing the gate room (or every combat room) must spawn the gate")
 			run._enter_room(gate_room, gate_pos)
 			_step(run)
 			_check(run.dungeon.depth == depth + 1 and run.dungeon.door_open, "Floor-clear gate failed to advance")
+		elif run.dungeon.rooms[0].lair:
+			run.player.pos = run.dungeon.lair_point("exit")
+			_step(run)
+			_check(run.mode == Run.Mode.WIN, "Lair exit must finish the run")
 		else:
 			for i in run.dungeon.rooms.size():
 				if run.dungeon.rooms[i].kind == Dungeon.Kind.BOSS:
@@ -459,12 +476,8 @@ func _test_progression() -> void:
 					run.player.hp = run.player.max_hp
 					run.player.pos = boss.pos
 					_step(run)
-					if depth < run.dungeon.floor_count() - 1:
-						_check(run.dungeon.depth == depth + 1 and run.dungeon.door_open, "Boss gate failed to advance")
-					else:
-						_check(run.mode == Run.Mode.WIN, "Last boss gate failed to finish the run")
+					_check(run.mode == Run.Mode.WIN and run.dungeon.theme == stop.x, "Boss gate must finish the run")
 					break
-	_check(bloodstone_floors == 3, "Bloodstone must span exactly 3 floors in the random pool")
 	_step(run, false, false, true)
 	_check(run.mode == Run.Mode.TITLE, "Victory settlement should return to the title")
 	_step(run, true)

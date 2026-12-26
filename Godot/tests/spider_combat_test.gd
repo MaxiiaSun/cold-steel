@@ -194,69 +194,73 @@ func _test() -> void:
 	quit(0 if failures == 0 else 1)
 
 
-## 越靠近 Boss 房名额越多：都在 8～25 之间，紧挨着的到顶，刷出来的怪都站得下
+## 每层各有名额范围，层内离起点越远越多，最远的到顶；刷出来的怪都站得下
 func _budgets() -> void:
-	var span := Data.theme_spawn_budget(1)
-	var by_step := {}
-	var most := 0
-	var slowest := 0.0
-	for seed_value in range(1, 25):
-		run.start(seed_value, 1)
-		var d := run.dungeon
-		var boss := d.rooms.find_custom(func(r) -> bool: return r.kind == run.Dungeon.Kind.BOSS)
-		var steps := d._steps_from(boss)
-		var rows := []
-		for i in d.rooms.size():
-			if not d.rooms[i].kind in [run.Dungeon.Kind.START, run.Dungeon.Kind.FIGHT]:
-				continue
-			var budget: float = run._spawn_budget(i)
-			_check(budget >= span.x and budget <= span.y, "名额 %.1f 超出范围" % budget)
-			_check(steps[i] > 1 or budget >= span.y - 1.0, "种子 %d 紧挨 Boss 的房间只有 %.1f" % [seed_value, budget])
-			rows.append([steps[i], budget])
-			by_step.get_or_add(steps[i], []).append(budget)
-			d.rooms[i].spawned = false
-			d.rooms[i].cleared = false
-			run._enter_room(i, d.center(i))
-			most = maxi(most, run.enemies.size())
-			for one in run.enemies:
-				_check(not d.blocks_circle(one.pos, one.radius), "种子 %d 房 %d 有怪卡在墙里" % [seed_value, i])
-				_check(one.pos.distance_to(run.player.pos) >= 170.0, "种子 %d 房 %d 有怪刷在脸上" % [seed_value, i])
-				one.asleep = false
-			if steps[i] == 1 and seed_value <= 6:
-				run.player.hp = 999.0
-				var began := Time.get_ticks_usec()
-				for k in 60:
-					run.update_enemies(Run.DT)
-				slowest = maxf(slowest, (Time.get_ticks_usec() - began) / 60000.0)
-		for a: Array in rows:
-			for b: Array in rows:
-				_check(a[0] >= b[0] or a[1] >= b[1], "种子 %d：离 Boss %d 步 %.1f，反而比 %d 步的 %.1f 少" % [seed_value, a[0], a[1], b[0], b[1]])
-	var keys := by_step.keys()
-	keys.sort()
-	print("离 Boss 几步 → 平均名额 ", keys.map(func(k: int) -> String: return "%d步 %.1f" % [k, by_step[k].reduce(func(s: float, v: float) -> float: return s + v, 0.0) / by_step[k].size()]), "；一间最多 ", most, " 只，全醒着每帧 %.2f 毫秒" % slowest)
+	for floor_index in 3:
+		var span := Data.theme_spawn_budget(1, floor_index)
+		_check(span == [Vector2(8, 10), Vector2(12, 17), Vector2(18, 25)][floor_index], "第 %d 层名额范围不对 %s" % [floor_index + 1, span])
+		var near := []
+		var far := []
+		var most := 0
+		var slowest := 0.0
+		for seed_value in range(1, [25, 13, 9][floor_index]):
+			run.start(seed_value, 1)
+			run._start_floor(floor_index)
+			var d := run.dungeon
+			var steps := d._steps_from(0)
+			var fights := range(d.rooms.size()).filter(func(i: int) -> bool: return d.rooms[i].kind in [run.Dungeon.Kind.START, run.Dungeon.Kind.FIGHT])
+			var last: int = fights.map(func(i: int) -> int: return steps[i]).max()
+			for i: int in fights:
+				var tag := "第 %d 层种子 %d 房 %d" % [floor_index + 1, seed_value, i]
+				var budget: float = run._spawn_budget(i)
+				_check(budget >= span.x and budget <= span.y, "%s 名额 %.1f 超出范围" % [tag, budget])
+				_check(steps[i] < last or budget >= span.y - 1.0, "%s 最远却只有 %.1f" % [tag, budget])
+				(near if steps[i] * 2 < last else far).append(budget)
+				d.rooms[i].spawned = false
+				d.rooms[i].cleared = false
+				run._enter_room(i, d.center(i))
+				most = maxi(most, run.enemies.size())
+				for one in run.enemies:
+					_check(not d.blocks_circle(one.pos, one.radius), tag + " 有怪卡在墙里")
+					_check(one.pos.distance_to(run.player.pos) >= 170.0, tag + " 有怪刷在脸上")
+					one.asleep = false
+				if steps[i] == last and seed_value <= 3:
+					run.player.hp = 999.0
+					var began := Time.get_ticks_usec()
+					for k in 60:
+						run.update_enemies(Run.DT)
+					slowest = maxf(slowest, (Time.get_ticks_usec() - began) / 60000.0)
+		var mean := func(list: Array) -> float: return list.reduce(func(sum: float, v: float) -> float: return sum + v, 0.0) / list.size()
+		_check(mean.call(far) > mean.call(near), "第 %d 层远处的名额应该更多" % (floor_index + 1))
+		print("第 %d 层名额：近处平均 %.1f，远处 %.1f；一间最多 %d 只，全醒着每帧 %.2f 毫秒" % [floor_index + 1, mean.call(near), mean.call(far), most, slowest])
 
 
-## 名额：总和不超、尽量用满、有上限的不超上限；五种都出得来，基础蛛最多
+## 每层只刷该出的几种，都出得来，基础蛛最多；名额总和不超、尽量用满、有上限的不超上限
 func _spawns() -> void:
-	var total := {}
+	var kinds := [["spider_basic", "spider_venom"], ["spider_basic", "spider_venom", "spider_silk", "spider_fire"], ["spider_basic", "spider_venom", "spider_silk", "spider_fire", "spider_rock"]]
 	run.start(3, 1)
-	var least := INF
-	var table := Data.theme_spawns(1)
-	for row: Dictionary in table:
-		least = minf(least, row.cost)
-	for i in 400:
-		var budget := 8.0 + i % 18
-		var used := 0.0
-		var here := {}
-		for type in run._pick_spawns(budget):
-			used += Data.enemy(type).spawn_cost
-			here[type] = int(here.get(type, 0)) + 1
-			total[type] = int(total.get(type, 0)) + 1
-		_check(used <= budget + 0.001 and used > budget - least - 0.001, "名额 %.1f 用了 %.1f" % [budget, used])
-		for row: Dictionary in table:
-			_check(int(here.get(row.enemy, 0)) <= roundi(row.max * budget / 8.0), "%s 超过上限" % Data.enemy(row.enemy).name)
-	var most := Data.enemy_index("spider_basic")
-	for row: Dictionary in table:
-		_check(total.has(row.enemy), "%s 从没刷出来" % Data.enemy(row.enemy).name)
-		_check(row.enemy == most or total[row.enemy] < total[most], "基础蛛应该最多")
-	print("400 间房各刷了 ", total.keys().map(func(k: int) -> String: return "%s %.1f" % [Data.enemy(k).name, total[k] / 400.0]))
+	for floor_index in 3:
+		run.dungeon.depth = floor_index
+		var span := Data.theme_spawn_budget(1, floor_index)
+		var table := Data.theme_spawns(1, floor_index)
+		var least: float = table.map(func(row: Dictionary) -> float: return row.cost).min()
+		var total := {}
+		for i in 200:
+			var budget := span.x + i % int(span.y - span.x + 1.0)
+			var used := 0.0
+			var here := {}
+			for type in run._pick_spawns(budget):
+				used += Data.enemy(type).spawn_cost
+				here[type] = int(here.get(type, 0)) + 1
+				total[type] = int(total.get(type, 0)) + 1
+			_check(used <= budget + 0.001 and used > budget - least - 0.001, "名额 %.1f 用了 %.1f" % [budget, used])
+			for row: Dictionary in table:
+				_check(int(here.get(row.enemy, 0)) <= roundi(row.max * budget / span.x), "%s 超过上限" % Data.enemy(row.enemy).name)
+		var got := total.keys().map(func(k: int) -> String: return Data.enemy(k).id)
+		got.sort()
+		var want: Array = kinds[floor_index].duplicate()
+		want.sort()
+		_check(got == want, "第 %d 层刷出了 %s" % [floor_index + 1, got])
+		_check(total.values().max() == total.get(Data.enemy_index("spider_basic"), 0), "基础蛛应该最多")
+		print("第 %d 层平均一间 " % (floor_index + 1), total.keys().map(func(k: int) -> String: return "%s %.1f" % [Data.enemy(k).name, total[k] / 200.0]))
+	run.dungeon.depth = 0

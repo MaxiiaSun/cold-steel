@@ -26,7 +26,7 @@ func _test() -> void:
 	var run := Run.new()
 	run.meta.persist = false
 	run.meta.levels = {"M1": 1, "M3": 1, "M4": 1}
-	run.start(5252)
+	run.start(5252, 0)
 	run._start_floor(1)
 	run.banner = ""
 	run.banner_time = 0.0

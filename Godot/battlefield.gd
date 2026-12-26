@@ -1712,7 +1712,7 @@ func _draw_pickup(pickup: Dictionary) -> void:
 		return
 	var label: String
 	match item:
-		Run.Pickup.GATE: label = "下一层"
+		Run.Pickup.GATE: label = "返回小镇" if run.dungeon.has_boss() else "下一层"
 		Run.Pickup.CHEST: label = "宝箱"
 		Run.Pickup.REST: label = "休整"
 		Run.Pickup.TREASURE:

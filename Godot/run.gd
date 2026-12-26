@@ -1039,7 +1039,7 @@ func _start_floor(depth: int) -> void:
 	# 血脉觉醒后不再生成血脉奇遇房
 	dungeon.generate(depth, rng, player.branch == 0)
 	_enter_room(0, dungeon.start_position())
-	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_name(dungeon.theme)], 2.6)
+	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_boss_name(dungeon.theme) if dungeon.rooms[0].lair else Data.theme_name(dungeon.theme)], 2.6)
 	save_crash_snapshot()
 
 func next_floor() -> void:
@@ -1286,7 +1286,13 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 	if not room.cleared and not enemies.any(func(enemy: Enemy) -> bool: return enemy.hp > 0.0):
 		room.cleared = true
 		dungeon.door_open = true
-		if not dungeon.has_boss() and room.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT]:
+		if dungeon.gate >= 0:                    # 门固定在最远的房间，清完那间就开，岔路打不打随玩家
+			if dungeon.index == dungeon.gate and not _floor_has_gate():
+				_add_pickup(Pickup.GATE, _gate_position())
+				_set_banner("下层之门已开启", 2.0)
+			else:
+				_set_banner("门已开启", 1.3)
+		elif not dungeon.has_boss() and room.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT]:
 			var remaining := _remaining_combat_rooms()
 			if remaining == 0 and not _floor_has_gate():
 				_add_pickup(Pickup.GATE, _gate_position())
@@ -1363,6 +1369,11 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			for type in _pick_spawns(_spawn_budget(index)):
 				var spawned := spawn_enemy(type, _spawn_position(player.pos, 170.0))
 				spawned.asleep = not cavern.is_empty()
+		Dungeon.Kind.BOSS when room.lair:
+			# 母后只有占位，还没有战斗：进房就算清完，出口开着
+			room.cleared = true
+			dungeon.door_open = true
+			_add_pickup(Pickup.GATE, dungeon.lair_point("exit"))
 		Dungeon.Kind.BOSS:
 			var position := _boss_position(player.pos)
 			var boss := spawn_enemy(EnemyType.BOSS, position)
@@ -1407,9 +1418,9 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	# 进门就给一小段无敌，避免刚落地就被贴脸
 	player.invulnerable = maxf(player.invulnerable, 0.85)
 
-## 这间房有几个刷怪名额：主题写了 spawn_budget [最少, 最多] 就越靠近 Boss 房越多，再上下浮动一点；没写的按层数
+## 这间房有几个刷怪名额：主题写了 spawn_budget [最少, 最多] 就越靠近 Boss 房（没有 Boss 的层是离起点越远）越多，再上下浮动一点；没写的按层数
 func _spawn_budget(index: int) -> float:
-	var span := Data.theme_spawn_budget(dungeon.theme)
+	var span := Data.theme_spawn_budget(dungeon.theme, dungeon.depth)
 	if span == Vector2.ZERO:
 		return 3 + dungeon.depth + rng.randi_range(0, 1)
 	var sway := rng.randf_range(-1.0, 1.0)
@@ -1419,14 +1430,14 @@ func _spawn_budget(index: int) -> float:
 ## 没有刷怪表的从公共怪物池抽，一只占一个名额
 func _pick_spawns(budget: float) -> Array[EnemyType]:
 	var out: Array[EnemyType] = []
-	var table := Data.theme_spawns(dungeon.theme)
+	var table := Data.theme_spawns(dungeon.theme, dungeon.depth)
 	if table.is_empty():
 		var pool := Data.spawn_pool()
-		var size: int = mini(pool.size(), [4, 5, 8, 9, 11][mini(dungeon.depth, 4)])
+		var size: int = mini(pool.size(), [4, 5, 8, 9, 11][mini(dungeon.rank(), 4)])
 		for i in int(budget):
 			out.append(pool[rng.randi_range(0, size - 1)] as EnemyType)
 		return out
-	var room_for := maxf(1.0, budget / maxf(Data.theme_spawn_budget(dungeon.theme).x, 1.0))   # max 是名额最少时的上限，名额多了按比例放宽
+	var room_for := maxf(1.0, budget / maxf(Data.theme_spawn_budget(dungeon.theme, dungeon.depth).x, 1.0))   # max 是名额最少时的上限，名额多了按比例放宽
 	while true:
 		var open := table.filter(func(row: Dictionary) -> bool: return row.cost <= budget + 0.001 and out.count(row.enemy) < roundi(row.max * room_for))
 		if open.is_empty():
@@ -1522,7 +1533,7 @@ func _boss_variant() -> int:
 		return 0
 	if dungeon.theme == 1 and variants.size() > 1:
 		return 1
-	return dungeon.depth % variants.size()
+	return dungeon.rank() % variants.size()
 
 func _boss_position(from: Vector2) -> Vector2:
 	# 永远挑离玩家入口最远的空地，别让 BOSS 蹲在门口
@@ -2934,7 +2945,7 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 		_add_pickup(Pickup.GATE, enemy.pos)
 		dungeon.door_open = true
 		dungeon.rooms[dungeon.index].cleared = true
-		_set_banner("守卫已斩", 2.0)
+		_set_banner("守卫已斩 · 归途已开", 2.0)
 	else:
 		player.coins += rng.randi_range(0, 2)
 

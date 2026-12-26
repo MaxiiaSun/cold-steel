@@ -186,9 +186,9 @@ func _process(dt: float) -> void:
 	queue_redraw()
 
 
-## 局外这一页是选出发区域，局内是当前地牢的地图
+## 局外这一页是选副本，局内是当前地牢的地图
 func _tab_name(i: int) -> String:
-	return "区域" if i == 3 and not in_run else TABS[i]
+	return "副本" if i == 3 and not in_run else TABS[i]
 
 
 func handle_wheel(dir: int) -> void:
@@ -215,7 +215,7 @@ func handle_input(mouse_pos: Vector2, confirm: bool, pause: bool) -> void:
 		return
 	# 快捷键：F 进入回廊（局外），T 返回主城 / R 结束游戏（局内，都会弹中途放弃奖励确认）
 	if not in_run and _just_key(KEY_F):
-		start_run_requested.emit()
+		_start_run()
 		return
 	if in_run and Input.is_action_just_pressed(&"meta"):
 		return_city_requested.emit()
@@ -368,7 +368,7 @@ func _handle_click(mouse_pos: Vector2, items: Array) -> void:
 			_activate_current_item()
 			return
 		if ACTION_SECONDARY_RECT.has_point(mouse_pos):
-			start_run_requested.emit()
+			_start_run()
 			return
 		if ACTION_TERTIARY_RECT.has_point(mouse_pos):
 			close_requested.emit()
@@ -472,6 +472,15 @@ func _branch_accent(br: int) -> Color:
 	return C_CYAN
 
 
+## F：停在副本页就进选中的那个，在别的页进默认副本
+func _start_run() -> void:
+	var items := _current_items()
+	if list_index >= 0 and list_index < items.size() and str(items[list_index].get("kind", "")) == "theme":
+		start_region_requested.emit(int(items[list_index].theme_idx))
+	else:
+		start_run_requested.emit()
+
+
 func _activate_current_item() -> void:
 	var items := _current_items()
 	if list_index < 0 or list_index >= items.size():
@@ -501,7 +510,7 @@ func _activate_current_item() -> void:
 			start_run_requested.emit()
 	elif kind == "theme":
 		if in_run:
-			_flash_notice("战局中不可切换区域，请先返回主界面", C_DEMON)
+			_flash_notice("战局中不可切换副本，请先返回小镇", C_DEMON)
 		else:
 			start_region_requested.emit(int(entry.get("theme_idx", 0)))
 
@@ -564,9 +573,9 @@ func _current_items() -> Array[Dictionary]:
 						"badge": "出阵" if not in_run else "战中",
 						"accent": C_CYAN,
 						"tier": "试炼",
-						"stats": [["地牢层数", "7 层"], ["首层主题", "蛛巢深渊"], ["初始生命", "%d 点" % int(_effective_max_hp())]],
+						"stats": [["默认副本", Data.theme_name(Dungeon.INTRO_THEME)], ["副本层数", "%d 层" % Data.theme_floors(Dungeon.INTRO_THEME)], ["初始生命", "%d 点" % int(_effective_max_hp())]],
 						"perk_title": "即刻踏入冷刃回廊",
-						"desc": "整备完毕后携带当前已铭刻的血脉传承进入七层随机地牢，斩杀首领夺取余烬。",
+						"desc": "携带已铭刻的血脉传承进入默认副本。想去别的副本，到「副本」页挑选。每个副本打完首领就返回小镇。",
 						"footer": ["键鼠: WASD + 左键", "F 键直接出发"],
 						"quote": "「七门已开，唯刃先行。」",
 						"icon_cell": Vector2i(3, 1),
@@ -745,16 +754,17 @@ func _current_items() -> Array[Dictionary]:
 				out.append({
 					"kind": "dungeon_live",
 					"title": "第 %d 层 · %s" % [d.depth + 1, Data.theme_name(d.theme)],
-					"badge": "%d/%d" % [visited_cnt, d.rooms.size()],
+					"badge": "%d 间" % visited_cnt,
 					"accent": C_CYAN,
 					"tier": "当前",
 					"stats": [
 						["当前位置", room_kinds[clampi(int(d.rooms[d.index].kind), 0, 6)]],
-						["探索进度", "%d / %d 间" % [visited_cnt, d.rooms.size()]],
-						["下层之门", "已开启" if run._floor_has_gate() else ("已开锁" if d.door_open else "封锁中")],
+						["探索进度", "已探索 %d 间" % visited_cnt],
+						["归途之门" if d.has_boss() else "下层之门", "已开启" if run._floor_has_gate() else ("在最远的房间" if d.gate >= 0 else ("已开锁" if d.door_open else "封锁中"))],
 					],
 					"perk_title": "本层地牢结构与进度",
-					"desc": "击败守卫房首领开启下层传送门。上方已标示当前所在房间与连通路径。",
+					"desc": "地图只显示去过的房间，短线是还没走过的门。下层之门在最远的房间，清完那间就开启；宝箱、商店、休整、奇遇都在岔路上。" if d.gate >= 0 \
+						else "前几层清完所有战斗房就开启下层之门；最后一层打完首领，过门返回小镇。地图只显示去过的房间，短线是还没走过的门。",
 					"footer": ["总计 %d 层" % d.floor_count(), "首领: %s" % _theme_boss_label(d.theme)],
 					"quote": "「每一步踏出，退路便隐于迷雾。」",
 					"icon_cell": Vector2i(1, 3),
@@ -767,21 +777,21 @@ func _current_items() -> Array[Dictionary]:
 					var boss := str(t.get("boss_name", ""))
 					if boss.is_empty():
 						boss = str(t.name).substr(0, 2) + "守卫"
-					var span_note := "固定 3 层" if i == Dungeon.BLOODSTONE_THEME else "固定区域"
+					var span_note := "共 %d 层" % Data.theme_floors(i)
 					out.append({
 						"kind": "theme",
 						"theme_idx": i,
 						"title": str(t.name),
-						"badge": "区域 %d" % (order_idx + 1),
+						"badge": "副本 %d" % (order_idx + 1),
 						"accent": C_GOLD if i == Dungeon.INTRO_THEME else C_CYAN,
-						"tier": "区域%d" % (order_idx + 1),
+						"tier": "副本%d" % (order_idx + 1),
 						"stats": [
-							["区域首领", boss],
+							["副本首领", boss],
 							["墙体材质", str(t.get("wall_material", "stone")).to_upper()],
 							["关卡结构", span_note],
 						],
-						"perk_title": "%s · 固定区域入口" % str(t.name),
-						"desc": "区域路线已改为固定顺序，不再随机洗牌。在主界面选定此区域后即可直接踏入对应地牢展开攻略。",
+						"perk_title": "%s · 独立副本" % str(t.name),
+						"desc": "每个副本各打各的：从第 1 层打到最后一层，击败首领后结算余烬并返回小镇，不会接着进入别的副本。",
 						"footer": ["层怪血量 +38%/层", "层怪移速 +4.5%/层"],
 						"quote": "「七重回廊，各葬一段旧劫。」",
 						"icon_cell": Vector2i(1, 3),
@@ -818,13 +828,13 @@ func _current_items() -> Array[Dictionary]:
 				})
 				out.append({
 					"kind": "goal",
-					"title": "登顶残刃之底",
-					"badge": "7 层",
+					"title": "通关副本",
+					"badge": "%d 个" % Dungeon.CANONICAL_THEMES.size(),
 					"accent": C_GOLD,
 					"tier": "终局",
 					"stats": [["通关余烬", "+%d" % int(Data.meta_settle().win_ember)], ["每日首胜", "+%d" % int(Data.meta_settle().daily_win_ember)], ["阵亡保留", "50%"]],
 					"perk_title": "余烬结算规则",
-					"desc": "每打完一层获得 +5 余烬，击败首领 +20，成功通关七层 +60；即使中途刀折也会保留 50% 所得余烬。",
+					"desc": "每下一层获得 +5 余烬，击败首领 +20，打通一个副本 +60；即使中途刀折也会保留 50% 所得余烬。",
 					"footer": ["「余烬掌控」可再 +15%", "总计 10 个传承节点"],
 					"quote": "「每一次折戟，都为下一刃蓄火。」",
 					"icon_cell": Vector2i(1, 7),
@@ -839,7 +849,7 @@ func _current_items() -> Array[Dictionary]:
 					"tier": "统计",
 					"stats": [
 						["累计出阵", "%d 场" % int(st.get("runs", 0))],
-						["成功登顶", "%d 次" % int(st.get("wins", 0))],
+						["通关副本", "%d 次" % int(st.get("wins", 0))],
 						["最深抵达", "第 %d 层" % int(st.get("best_floor", 0))],
 					],
 					"perk_title": "生死薄 · 累计战功",
@@ -1122,7 +1132,7 @@ func _draw_top_right_resources() -> void:
 			_text_left(str(run.player.coins), Vector2(x + 42.0, cy + 5.0), 14, C_TEXT)
 			x += 88.0
 		_draw_atlas(Vector2i(1, 7), Vector2(x, cy), 18.0)
-		_text_left("登顶", Vector2(x + 12.0, cy + 5.0), 12, C_MUTED)
+		_text_left("通关", Vector2(x + 12.0, cy + 5.0), 12, C_MUTED)
 		_text_left(str(int(run.meta.stats.get("wins", 0))), Vector2(x + 42.0, cy + 5.0), 14, C_TEXT)
 		x += 86.0 if compact_top else 102.0
 		_draw_atlas(Vector2i(1, 2), Vector2(x, cy), 18.0)
@@ -1235,7 +1245,7 @@ func _draw_center_detail_card() -> void:
 		_draw_wrapped_text(str(entry.get("quote", "")), Vector2(x0, DETAIL_CARD_RECT.position.y + 444.0), card_w, 12, C_DIM, 17.0)
 		return
 
-	# 特殊：若是「地图 -> 区域预览」，中央展示该区域固定地形轮廓与直达入口按钮
+	# 特殊：若是「地图 -> 副本预览」，中央展示该副本固定地形轮廓与直达入口按钮
 	if str(entry.get("kind", "")) == "theme":
 		var tidx := int(entry.get("theme_idx", 0))
 		_draw_region_preview(Rect2(x0, DETAIL_CARD_RECT.position.y + 56.0, card_w, 128.0), tidx, accent)
@@ -1343,40 +1353,23 @@ func _draw_tactical_map(rect: Rect2) -> void:
 	var d: Dungeon = run.dungeon
 	if d.rooms.is_empty():
 		return
-	var min_c := Vector2(INF, INF)
-	var max_c := Vector2(-INF, -INF)
-	for r in d.rooms:
-		var c := Vector2(r.cell)
-		min_c = min_c.min(c)
-		max_c = max_c.max(c)
-	var span := (max_c - min_c).max(Vector2.ONE)
-	var pad := Vector2(36.0, 30.0)
-	var avail := rect.size - pad * 2.0
-	var step := Vector2(avail.x / span.x, avail.y / span.y)
-	var step_u := minf(step.x, step.y)
-	var origin := rect.get_center() - ((min_c + max_c) * 0.5) * step_u
+	var seen := d.seen_map()                     # 只画去过的房间
+	var area: Rect2 = seen.area
+	var span := area.size.max(Vector2.ONE)
+	var avail := rect.size - Vector2(72.0, 60.0)
+	var step_u := minf(minf(avail.x / span.x, avail.y / span.y), 44.0)
+	var origin := rect.get_center() - area.get_center() * step_u
+	var half := Vector2(9, 7) * clampf(step_u / 36.0, 0.6, 1.0)     # 房间多就画小点，露出哪几间相连
 	var room_colors := [Color("#82b4e4"), Color("#9b88bb"), C_GOLD,
 		Color("#9fd2a9"), Color("#e4828b"), C_CYAN, Color("#d9a6f0")]
-
-	for i in d.rooms.size():
-		var room = d.rooms[i]
-		var p1 := origin + Vector2(room.cell) * step_u
-		for link: int in room.links:
-			if link <= i:
-				continue
-			var nb = d.rooms[link]
-			var p2 := origin + Vector2(nb.cell) * step_u
-			var col := Color("#746b88") if (room.visited and nb.visited) else C_EDGE
-			draw_line(p1, p2, col, 2.0)
-
-	for i in d.rooms.size():
-		var room = d.rooms[i]
-		var center := origin + Vector2(room.cell) * step_u
-		var box := Rect2(center - Vector2(9, 7), Vector2(18, 14))
-		var col: Color = room_colors[clampi(int(room.kind), 0, room_colors.size() - 1)]
-		if not room.visited:
-			col = col.darkened(0.55)
-		draw_rect(box, col)
+	for link: Array in seen.links:
+		draw_line(origin + Vector2(d.rooms[link[0]].cell) * step_u, origin + Vector2(d.rooms[link[1]].cell) * step_u, Color("#746b88"), 2.0)
+	for way: Array in seen.exits:                # 没走过的门只露个头
+		var from := origin + Vector2(d.rooms[way[0]].cell) * step_u
+		draw_line(from, from + Vector2(way[1]) * step_u * 0.45, Color("#746b88"), 2.0)
+	for i: int in seen.rooms:
+		var box := Rect2(origin + Vector2(d.rooms[i].cell) * step_u - half, half * 2.0)
+		draw_rect(box, room_colors[4 if i == d.gate else clampi(int(d.rooms[i].kind), 0, room_colors.size() - 1)])
 		draw_rect(box, C_INK, false, 1.0)
 		if i == d.index:
 			draw_rect(box.grow(3.0), C_TEXT, false, 1.5)
@@ -1392,7 +1385,7 @@ func _draw_region_preview(rect: Rect2, theme_idx: int, accent: Color) -> void:
 	_pixel_panel(rect, floor_c, accent)
 	var inner := rect.grow(-8.0)
 	draw_rect(inner, wall_c, false, 4.0)
-	# 四个方向的区域门位示意
+	# 四个方向的门位示意
 	var mc := inner.get_center()
 	draw_rect(Rect2(mc.x - 10, inner.position.y - 2, 20, 4), accent)
 	draw_rect(Rect2(mc.x - 10, inner.end.y - 2, 20, 4), accent)
@@ -1411,7 +1404,7 @@ func _draw_region_preview(rect: Rect2, theme_idx: int, accent: Color) -> void:
 			var r := Rect2(inner.position + Vector2(b.position) * cell_sz, Vector2(b.size) * cell_sz)
 			draw_rect(r, wall_c.lightened(0.25))
 			draw_rect(r, accent, false, 1.0)
-	_text_center("区域房间地形概览", Vector2(rect.get_center().x, rect.end.y - 10.0), 10, Color(C_TEXT.r, C_TEXT.g, C_TEXT.b, 0.72))
+	_text_center("副本房间地形概览", Vector2(rect.get_center().x, rect.end.y - 10.0), 10, Color(C_TEXT.r, C_TEXT.g, C_TEXT.b, 0.72))
 
 
 func _draw_map_legend(pos: Vector2) -> void:
@@ -1420,7 +1413,7 @@ func _draw_map_legend(pos: Vector2) -> void:
 		["战斗", Color("#9b88bb")],
 		["宝箱", C_GOLD],
 		["商店", Color("#9fd2a9")],
-		["守卫", Color("#e4828b")],
+		["下层" if run.dungeon.gate >= 0 else "守卫", Color("#e4828b")],
 		["休整", C_CYAN],
 		["奇遇", Color("#d9a6f0")],
 	]
