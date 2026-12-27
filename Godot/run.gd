@@ -41,10 +41,25 @@ const CHARGE_LUNGE_OFFSETS := [
 const BREATH_THRESHOLD := 60.0
 # 满蓄剑气在释放动画 f7（t=0.233s，刀尖速度峰值帧）出手：0.2333 / CHARGED_SWING_DURATION(0.52) ≈ 0.4487
 const WAVE_RELEASE_PROGRESS := 0.4487
-# 剑气刀弧分段数，必须与 battlefield.gd 的 WAVE_ARC_STEPS 一致（绘制与判定共用几何）
-const WAVE_ARC_STEPS := 12
-const QI_DISSIPATE_TIME := 0.10          # 撞硬材质后的消散时长（与 battlefield.gd 一致：停在原地 3 tick 淡出）
-const WAVE_HARD_RADIUS_SCALE := 1.30     # 撞硬材质的判定半径 = 判定半径 × 1.30（贴图亮核最前端约在 1.3R 处）
+# 剑气八向图集逐帧播放：每帧占用的 30fps tick 数，合计 34 tick ≈ 1.133 s（与 battlefield.gd 的 QI_FRAME_TICKS 一致，绘制/判定同一帧）
+const QI_FRAME_TICKS := [2.0, 3.0, 4.0, 5.0, 5.0, 5.0, 5.0, 5.0]
+# 剑气碰撞轮廓（v1.96）：由 assets/fx/qi3d/base_E.bin 逐帧实测月牙可见主体（tools/qi_outline_table.py 生成），
+# 原点 = 贴图格中心（判定弧心 = _wave_metrics 的 center），+x 为飞行方向，单位 = 当前判定半径 R，左右镜像。
+# 旧版用 ±1.22rad、1.3R 的扇环：侧翼比贴图月牙宽一倍多（贴图翼端半径只有 0.5R 左右、张角按帧收在 ±30°~±110°），
+# 贴墙/走廊放剑气时"看不见的侧翼"先碰墙 → 剑气刚出手就原地消散。现在墙 / 硬摆件 / 敌人 / 虫卵都用同一份贴图轮廓判定。
+const QI_OUTLINE_ANGLES := [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0, 120.0]
+const QI_OUTLINE_RADII := [
+	[0.73, 0.68, 0.47, 0.45, 0.38, 0.32, 0.30, 0.28, 0.28, 0.19, 0.11, 0.10],
+	[0.93, 0.88, 0.77, 0.65, 0.55, 0.49, 0.44, 0.41, 0.39, 0.38],
+	[1.14, 1.07, 0.96, 0.83, 0.75, 0.61, 0.56, 0.52, 0.50, 0.49, 0.29],
+	[1.28, 1.17, 1.04, 0.91, 0.83, 0.68, 0.63, 0.59, 0.57, 0.57, 0.59, 0.61],
+	[1.18, 1.10, 0.99, 0.86, 0.78, 0.64, 0.58, 0.55, 0.52, 0.52, 0.53, 0.34],
+	[1.21, 1.09, 0.90, 0.65, 0.55, 0.48, 0.43, 0.42, 0.41, 0.38, 0.29],
+	[1.09, 1.06, 0.65, 0.29, 0.24, 0.21, 0.18, 0.17, 0.16, 0.16],
+	[0.79, 0.68, 0.56, 0.27],
+]
+const QI_DISSIPATE_TIME := 0.28          # 撞硬材质后的消散动画时长（停在原地：贴图推进到碎散帧 + 外扩淡出，与 battlefield.gd 一致）
+const QI_AFTERGLOW_TIME := 0.50          # 消散动画结束后的残辉（月牙余辉在撞击处缓褪，与 battlefield.gd 一致）
 const HARD_FIXTURE_MATERIALS := ["metal", "stone", "bone", "wood", "crystal", "light_metal", "shield"]
 ## 手机端靠近商品后攻击键变为「购买」按钮；判定半径与地面商品图标大小匹配
 const SHOP_BUY_RADIUS := 46.0
@@ -592,7 +607,8 @@ class Shot:
 	var shooter := ""                ## 哪种蜘蛛吐的（怪物 id），空的是普通弹
 	var attack := 0                  ## 它的第几招
 	var age := 0.0
-	var dissipate := 0.0             ## 撞上硬材质后的剩余消散时间（>0 时停在原地淡出，不再飞行/结算）
+	var dissipate := 0.0             ## 撞上硬材质后的剩余消散动画时间（>0：停在原地碎散淡出，不再飞行/结算）
+	var afterglow := 0.0             ## 消散结束后的残辉剩余时间（>0：只剩撞击处的月牙余辉，不再飞行/结算）
 
 	func to_save_dict(enemy_list: Array[Enemy], egg_list: Array[Dungeon.Egg]) -> Dictionary:
 		var hit_idx: Array[int] = []
@@ -612,6 +628,7 @@ class Shot:
 			"hit_stopped": hit_stopped,
 			"pos": [pos.x, pos.y],
 			"dissipate": dissipate,
+			"afterglow": afterglow,
 			"velocity": [velocity.x, velocity.y],
 			"life": life,
 			"max_life": max_life,
@@ -631,6 +648,7 @@ class Shot:
 		shot.breath_done = bool(data.get("breath_done", false))
 		shot.hit_stopped = bool(data.get("hit_stopped", false))
 		shot.dissipate = float(data.get("dissipate", 0.0))
+		shot.afterglow = float(data.get("afterglow", 0.0))
 		var p = data.get("pos", [0.0, 0.0])
 		if typeof(p) == TYPE_ARRAY and p.size() == 2:
 			shot.pos = Vector2(float(p[0]), float(p[1]))
@@ -2787,26 +2805,56 @@ func _wave_metrics(wave: Shot, pos_override: Variant = null) -> Dictionary:
 	}
 
 
-func _wave_polygon(metrics: Dictionary) -> PackedVector2Array:
-	# 新月形刀弧的闭合轮廓：外弧半径 R、内弧 R - 厚度×收尖系数，和主刀弧的可见范围一致
-	var outer := PackedVector2Array()
-	var inner := PackedVector2Array()
-	var angle: float = metrics.angle
-	var radius: float = metrics.radius
-	var span: float = metrics.span
-	var thickness: float = metrics.thickness
+## 剑气当前帧：与 battlefield._qi_wave_state 同一套 30fps tick 定帧（绘制/判定同一帧）
+static func qi_frame_at(elapsed: float) -> int:
+	var ticks := elapsed * 30.0
+	var frame := 0
+	for i in QI_FRAME_TICKS.size():
+		if ticks >= float(QI_FRAME_TICKS[i]):
+			ticks -= float(QI_FRAME_TICKS[i])
+			frame = i + 1
+	return clampi(frame, 0, 7)
+
+
+static var _qi_outline_cache := {}
+
+## 第 frame 帧月牙可见轮廓（单位 R，相对判定弧心，+x 为飞行方向）
+## 星形闭合多边形：前缘 → 上侧翼 → 下侧翼，直接取自带图集实测（tools/qi_outline_table.py）
+static func qi_outline(frame: int) -> PackedVector2Array:
+	frame = clampi(frame, 0, 7)
+	if _qi_outline_cache.has(frame):
+		return _qi_outline_cache[frame]
+	var radii: Array = QI_OUTLINE_RADII[frame]
+	var pts := PackedVector2Array()
+	pts.append(Vector2(float(radii[0]), 0.0))
+	for k in range(1, radii.size()):
+		pts.append(Vector2.from_angle(deg_to_rad(float(QI_OUTLINE_ANGLES[k]))) * float(radii[k]))
+	for k in range(radii.size() - 1, 0, -1):
+		pts.append(Vector2.from_angle(-deg_to_rad(float(QI_OUTLINE_ANGLES[k]))) * float(radii[k]))
+	_qi_outline_cache[frame] = pts
+	return pts
+
+
+func _wave_frame(wave: Shot) -> int:
+	return qi_frame_at(clampf(wave.max_life - wave.life, 0.0, wave.max_life))
+
+
+## 贴图朝向：八向图集按 45° 一档选图（battlefield._qi_wave_state 的 di），不旋转贴图；
+## 碰撞轮廓要用同一个档位方向旋转，否则鼠标自由瞄准时（如 22°）贴图朝 E、判定却按 22° 斜着扫
+static func qi_sprite_angle(angle: float) -> float:
+	var di := int(round(fposmod(angle, TAU) / (PI * 0.25))) % 8
+	return float(di) * PI * 0.25
+
+
+func _wave_polygon(metrics: Dictionary, frame: int) -> PackedVector2Array:
+	# 贴图月牙的闭合轮廓：以判定弧心为中心、按当前帧可见主体采样（和绘制同一份图集，看到哪里打到哪里）
 	var center: Vector2 = metrics.center
-	for i in range(WAVE_ARC_STEPS + 1):
-		var k := float(i) / float(WAVE_ARC_STEPS)
-		var theta := -span + 2.0 * span * k
-		var taper := sin(PI * k)
-		var axis := Vector2.from_angle(angle + theta)
-		outer.append(center + axis * radius)
-		inner.append(center + axis * (radius - thickness * taper))
+	var angle: float = qi_sprite_angle(metrics.angle)
+	var radius: float = metrics.radius
+	var xf := Transform2D(angle, Vector2(radius, radius), 0.0, center)
 	var poly := PackedVector2Array()
-	poly.append_array(outer)
-	for i in range(WAVE_ARC_STEPS - 1, 0, -1):
-		poly.append(inner[i])
+	for p in qi_outline(frame):
+		poly.append(xf * p)
 	return poly
 
 
@@ -2832,45 +2880,65 @@ func _arc_polygon_touches_circle(poly: PackedVector2Array, point: Vector2, circl
 
 
 func _wave_sweep_polygons(wave: Shot, from_pos: Vector2) -> Array[PackedVector2Array]:
-	# 剑气一帧要飞 7~10 像素，按轨迹每 4 像素采样一次，避免薄刀弧从目标身上“跳过去”
+	# 剑气一帧要飞 7~10 像素，按轨迹每 4 像素采样一次，避免薄月牙从目标身上“跳过去”
 	var polys: Array[PackedVector2Array] = []
+	var frame := _wave_frame(wave)
 	var travel := from_pos.distance_to(wave.pos)
 	var samples := clampi(ceili(travel / 4.0), 1, 8)
 	for s in range(0, samples + 1):
 		var sample_pos := from_pos.lerp(wave.pos, float(s) / float(samples))
 		var metrics := _wave_metrics(wave, sample_pos)
 		if not metrics.is_empty():
-			polys.append(_wave_polygon(metrics))
+			polys.append(_wave_polygon(metrics, frame))
 	return polys
 
 
-## 刀弧碰到实心墙 / 关着的门：返回接触点（弧上最先碰到的点），没碰到返回 Vector2.INF。
-## 按贴图亮核的实际轮廓（判定半径 × 1.30）沿这一 tick 的轨迹扫：看起来撞上墙的那一帧就消散，不会插进岩壁里
+## 月牙可见轮廓（当前帧，贴图实测）碰到实心墙 / 关着的门：返回接触点，没碰到返回 Vector2.INF。
+## 沿这一 tick 的轨迹扫，多边形与墙格矩形做精确相交：看起来撞上墙的那一帧就消散，不会插进岩壁里；
+## 也不再用比贴图宽一倍多的估算扇环，贴墙 / 走廊放剑气不会隔着空气“撞地图”。
 func _wave_wall_contact(wave: Shot, from_pos: Vector2) -> Vector2:
+	var frame := _wave_frame(wave)
 	var travel := from_pos.distance_to(wave.pos)
 	var samples := clampi(ceili(travel / 4.0), 1, 8)
+	var tile := float(Dungeon.TILE_SIZE)
 	for s in range(samples, -1, -1):
 		var at := from_pos.lerp(wave.pos, float(s) / float(samples))
 		var m := _wave_metrics(wave, at)
 		if m.is_empty():
 			continue
-		var center: Vector2 = m.center
-		var radius: float = m.radius
-		var span: float = m.span
-		var ang: float = m.angle
-		var thickness: float = m.thickness
-		var radii: Array[float] = [radius * WAVE_HARD_RADIUS_SCALE,
-			radius * (1.0 + (WAVE_HARD_RADIUS_SCALE - 1.0) * 0.5), radius, maxf(radius - thickness, 4.0)]
-		for rr: float in radii:
-			for i in 17:
-				var axis := Vector2.from_angle(ang - span + 2.0 * span * float(i) / 16.0)
-				var pt: Vector2 = center + axis * rr
-				if dungeon.solid(dungeon.cell_at(pt)):
-					return pt
+		var poly := _wave_polygon(m, frame)
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for p: Vector2 in poly:
+			lo = lo.min(p)
+			hi = hi.max(p)
+		var c0 := dungeon.cell_at(lo)
+		var c1 := dungeon.cell_at(hi)
+		var cell_rect := PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
+		for cy in range(c0.y, c1.y + 1):
+			for cx in range(c0.x, c1.x + 1):
+				var cell := Vector2i(cx, cy)
+				if not dungeon.solid(cell):
+					continue
+				var origin := Dungeon.ORIGIN + Vector2(cx, cy) * tile
+				cell_rect[0] = origin
+				cell_rect[1] = origin + Vector2(tile, 0.0)
+				cell_rect[2] = origin + Vector2(tile, tile)
+				cell_rect[3] = origin + Vector2(0.0, tile)
+				var overlap := Geometry2D.intersect_polygons(poly, cell_rect)
+				if overlap.is_empty():
+					continue
+				var q: PackedVector2Array = overlap[0]
+				if q.is_empty():
+					return cell_rect[2] * 0.5
+				var sum := Vector2.ZERO
+				for p: Vector2 in q:
+					sum += p
+				return sum / float(q.size())
 	return Vector2.INF
 
 
-## 刀弧扫过的硬质摆件（armored 材质：石 / 金属 / 晶体 / 骨 / 木 等）：撞上同样立即消散
+## 刀弧扫过的硬质摆件（armored 材质：石 / 金属 / 晶体 / 骨 / 木 等）：撞上同样进入消散（龙族穿透剑气除外）
 func _wave_hard_fixture(wave: Shot, sweep: Array) -> bool:
 	for f: Dungeon.Fixture in dungeon.fixtures:
 		if f.broken or f in wave.fixture_hits:
@@ -2886,11 +2954,17 @@ func _wave_hard_fixture(wave: Shot, sweep: Array) -> bool:
 func update_waves(dt: float) -> void:
 	for i in range(waves.size() - 1, -1, -1):
 		var wave := waves[i]
-		# 撞上硬材质后的消散：停在原地极短淡出，不再飞行、不再结算任何命中
+		# 残辉：消散动画结束后只剩撞击处的月牙余辉，不再飞行、不再结算任何命中
+		if wave.afterglow > 0.0:
+			wave.afterglow = maxf(0.0, wave.afterglow - dt)
+			if wave.afterglow <= 0.0:
+				waves.remove_at(i)
+			continue
+		# 撞上硬材质后的消散动画：停在原地碎散淡出（贴图推进到碎散帧 + 外扩渐隐），不再飞行、不再结算任何命中
 		if wave.dissipate > 0.0:
 			wave.dissipate = maxf(0.0, wave.dissipate - dt)
 			if wave.dissipate <= 0.0:
-				waves.remove_at(i)
+				wave.afterglow = QI_AFTERGLOW_TIME
 			continue
 		var heading := wave.velocity.normalized()
 		var prev_pos := wave.pos
@@ -2902,7 +2976,7 @@ func update_waves(dt: float) -> void:
 		if wave.life <= 0.0:
 			waves.remove_at(i)                                  # 飞满时长：末段走原来的 life/0.32 渐隐
 			continue
-		# 硬材质碰撞：刀弧的实际轮廓（贴图亮核外扩到 1.3R）碰到实心墙 / 关着的门 → 立即消散（龙族穿透剑气除外）
+		# 硬材质碰撞：月牙的可见轮廓（贴图实测，随当前帧变化）碰到实心墙 / 关着的门 → 进入消散（龙族穿透剑气除外）
 		if not wave.pierce:
 			var contact := _wave_wall_contact(wave, prev_pos)
 			if contact != Vector2.INF:
@@ -2951,7 +3025,7 @@ func update_waves(dt: float) -> void:
 				continue
 			wave.egg_hits.append(egg)
 			_damage_egg(egg, heading)
-		# 刀弧碰到硬质摆件（石 / 金属 / 晶体 / 骨 / 木）：这一下照样结算到摆件上，然后剑气立即消散
+		# 月牙碰到硬质摆件（石 / 金属 / 晶体 / 骨 / 木）：这一下照样结算到摆件上，然后剑气进入消散
 		var hard_fixture: bool = not wave.pierce and _wave_hard_fixture(wave, sweep)
 		_strike_fixtures(func(at: Vector2, radius: float) -> bool:
 			for poly in sweep:

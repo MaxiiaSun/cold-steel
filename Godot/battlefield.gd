@@ -147,8 +147,11 @@ const QI3_DIR_NAMES := ["E", "SE", "S", "SW", "W", "NW", "N", "NE"]
 const QI3_SHEET_SIZE := Vector2(1280.0, 640.0)          # 320 版 4×2 图集
 const QI3_CELL_UV := Vector2(0.25, 0.5)                 # 一格占图集的 UV 尺寸
 const QI_PIXEL := 2.0                                   # 像素化：1 个像素点 = 2 画布像素（与主角 80→160 一致）
-const QI_SLOT_COUNT := 6                                # 每层最多同时画 6 发剑气
-const QI_DISSIPATE_TIME := 0.10                         # 撞硬材质后的消散时长（与 run.gd 一致）
+const QI_SLOT_COUNT := 8                                # 每层最多同时画 8 发剑气（含消散/残辉占用的槽）
+const QI_DISSIPATE_TIME := 0.28                         # 撞硬材质后的消散动画时长（与 run.gd 一致）
+const QI_AFTERGLOW_TIME := 0.50                         # 消散结束后的残辉时长（与 run.gd 一致）
+const QI_AFTERGLOW_FRAME := 5                           # 残辉用的图集帧（最完整的月牙）
+const QI_AFTERGLOW_ALPHA := 0.34                        # 残辉起始亮度（加色，峰值约 0.3）
 const QI_COVER_CUT := 0.94                              # 被高物挡住时挖掉的比例（与实体着色器一致）
 # 阴影动画（八向统一）：F1 短小 → F3 渐长 → F4–F5 最长最清晰 → F6 淡散 → F7 碎片 → F8 消失
 const QI_SHADOW_ALPHA := [0.30, 0.42, 0.54, 0.64, 0.60, 0.40, 0.22, 0.06]
@@ -219,6 +222,7 @@ var _qi_sh: Node2D
 var _qi_back_slots: Array = []       ## 后层发光槽：飞得比主角远时用（被主角/敌人/摆件盖住）
 var _qi_front_slots: Array = []      ## 前层发光槽：画在角色之上、高物遮挡层（_over）之下
 var _qi_cover_tex: Texture2D
+var _qi_fx: Node2D                     ## 撞墙消散时飞散的碎光（加色）
 
 
 class QiDraw extends Node2D:
@@ -237,6 +241,14 @@ class QiSlot extends Node2D:
 	func _draw() -> void:
 		if bf != null and not state.is_empty():
 			bf._draw_wave_sprite(self, mat, state)
+
+
+## 撞墙消散的碎光层：加色小块从月牙轮廓上炸开、拖尾下坠
+class QiFxDraw extends Node2D:
+	var bf: Node
+	func _draw() -> void:
+		if bf != null:
+			bf._draw_qi_fx(self)
 
 
 var view_focus := Vector2.ZERO        ## 镜头对准的地图位置
@@ -285,6 +297,12 @@ func _ready() -> void:
 		_qi_back_slots.append(_new_qi_slot(true))
 	for i in QI_SLOT_COUNT:
 		_qi_front_slots.append(_new_qi_slot(false))
+	_qi_fx = QiFxDraw.new()
+	_qi_fx.bf = self
+	var qi_fx_mat := CanvasItemMaterial.new()
+	qi_fx_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	_qi_fx.material = qi_fx_mat
+	add_child(_qi_fx)                                    # 碎光在发光槽之后、高物遮挡层之前
 	_over.visible = false
 	_over.draw.connect(_draw_over)
 	add_child(_over)                                     # 高物遮挡层：在前后层发光之后 —— 摆件能盖住剑气
@@ -969,6 +987,8 @@ func _update_qi_layers() -> void:
 	_assign_qi_slots(_qi_front_slots, front)
 	if _qi_sh != null:
 		_qi_sh.queue_redraw()
+	if _qi_fx != null:
+		_qi_fx.queue_redraw()
 
 
 func _assign_qi_slots(slots: Array, states: Array) -> void:
@@ -990,13 +1010,11 @@ func _qi_wave_state(wave: Run.Shot) -> Dictionary:
 		return {}
 	var age: float = m.age
 	var fade := clampf(wave.life / 0.32, 0.0, 1.0) * float(m.fade_in) * WAVE_OPACITY
-	if wave.dissipate > 0.0:
-		fade *= clampf(wave.dissipate / QI_DISSIPATE_TIME, 0.0, 1.0)       # 撞硬材质：极短消散
-	if fade <= 0.01:
-		return {}
 	var angle: float = m.angle
 	var radius: float = m.radius
 	var center: Vector2 = m.center
+	var scale := 1.0
+	var shadow := true
 	# 按 30fps tick 进度取 8 帧之一
 	var ticks: float = age * wave.max_life * 30.0
 	var frame := 0
@@ -1005,18 +1023,34 @@ func _qi_wave_state(wave: Run.Shot) -> Dictionary:
 			ticks -= float(QI_FRAME_TICKS[i])
 			frame = i + 1
 	frame = clampi(frame, 0, 7)
+	if wave.afterglow > 0.0:
+		# 残辉：消散结束后留在撞击处的月牙余辉，短暂亮起再缓慢暗下去，略向外扩
+		var ap := clampf(1.0 - wave.afterglow / QI_AFTERGLOW_TIME, 0.0, 1.0)
+		fade = QI_AFTERGLOW_ALPHA * smoothstep(0.0, 0.12, ap) * pow(1.0 - ap, 1.5)
+		frame = QI_AFTERGLOW_FRAME
+		scale = 1.16 + 0.16 * ap
+		shadow = false
+	elif wave.dissipate > 0.0:
+		# 消散动画：停在撞击处，贴图快速推进到碎散帧（6→7）+ 整体外扩 + 渐隐（另叠 _qi_fx 碎光）
+		var dp := clampf(1.0 - wave.dissipate / QI_DISSIPATE_TIME, 0.0, 1.0)
+		fade = pow(1.0 - dp, 1.35) * WAVE_OPACITY
+		frame = clampi(int(round(lerpf(float(frame), 7.0, clampf(dp * 1.45, 0.0, 1.0)))), 0, 7)
+		scale = 1.0 + 0.22 * ease(dp, 0.4)
+		shadow = dp < 0.5
+	if fade <= 0.01:
+		return {}
 	# 八分象限选图（0°=E，顺时针每 45° 一向），不旋转贴图
 	var di := int(round(fposmod(angle, TAU) / (PI * 0.25))) % 8
 	# HD-2D 下乘 near(wave.pos)，位置走 to_screen（图层的局部坐标与 battlefield 相同）
 	var k := _near(wave.pos) if cavern != null else 1.0
 	var sc := (to_screen(center) - position) if cavern != null else center
-	var size := QI3_FULL_CELL * radius * k / QI3_ARC_RADIUS_640
+	var size := QI3_FULL_CELL * radius * k / QI3_ARC_RADIUS_640 * scale
 	# —— 像素化：目标方块在画布像素里对齐到 2px 栅格 ——
-	var gt := get_global_transform_with_canvas()
-	var corner: Vector2 = gt * (sc - Vector2(size, size) * 0.5)
+	# 像素栅格直接取战场局部坐标（= 画面内容像素）；不经过 SCREEN_UV / 屏幕分辨率，
+	# PC 窗口拉伸（CANVAS_ITEMS）下渲染目标比画面大，靠屏幕像素算栅格会整块错位
+	var corner: Vector2 = sc - Vector2(size, size) * 0.5
 	var px_size: float = maxf(QI_PIXEL, roundf(size / QI_PIXEL) * QI_PIXEL)
 	var px_origin: Vector2 = (corner / QI_PIXEL).round() * QI_PIXEL
-	var local_origin: Vector2 = gt.affine_inverse() * px_origin
 	# —— 深度：用剑气本体位置（判定中心）的地图 y 与主角脚底比 ——
 	#    朝上 / 斜上（N / NW / NE）：剑气飞到主角身后，主角遮住剑气末端；
 	#    朝下 / 横向（S / SE / SW / E / W）：剑气压在主角之前
@@ -1029,10 +1063,54 @@ func _qi_wave_state(wave: Run.Shot) -> Dictionary:
 		cut = QI_COVER_CUT
 	return {
 		"fade": fade, "angle": angle, "frame": frame, "di": di, "k": k, "sc": sc, "size": size, "radius": radius,
-		"behind": behind, "cut": cut,
-		"origin": local_origin, "px_origin": px_origin, "px_size": px_size,
+		"behind": behind, "cut": cut, "shadow": shadow,
+		"origin": px_origin, "px_origin": px_origin, "px_size": px_size,
 		"cell_origin": Vector2(float(frame % QI_COLS), float(frame / QI_COLS)) * QI3_CELL_UV,
 	}
+
+
+## 消散碎光：撞硬材质后从月牙轮廓上向外飞散的加色像素块（按 wave 位置/序号确定性生成，不占用 run 的随机数）
+func _wave_frame(wave: Run.Shot) -> int:
+	return Run.qi_frame_at(clampf(wave.max_life - wave.life, 0.0, wave.max_life))
+
+
+func _draw_qi_fx(c: CanvasItem) -> void:
+	for wave: Run.Shot in run.waves:
+		if wave.dissipate <= 0.0:
+			continue
+		var m := _wave_metrics(wave)
+		if m.is_empty():
+			continue
+		var dp := clampf(1.0 - wave.dissipate / QI_DISSIPATE_TIME, 0.0, 1.0)
+		var center: Vector2 = m.center
+		var angle: float = m.angle
+		var radius: float = m.radius
+		var dir := Vector2.from_angle(angle)
+		var tint: Color = (wave.color as Color).lerp(Color.WHITE, 0.55)
+		var k := _near(center) if cavern != null else 1.0
+		var spread := 1.0 + 0.22 * ease(dp, 0.4)
+		var local := Run.qi_outline(_wave_frame(wave))
+		var n := local.size()
+		if n <= 0:
+			continue
+		for i in 16:
+			# 确定性随机：围绕轮廓取起点，沿径向外飞并带一点前冲/下坠
+			var rnd_a := fposmod(sin(float(i) * 12.9898 + wave.pos.x * 0.0137 + wave.pos.y * 0.0071) * 43758.5453, 1.0)
+			var rnd_b := fposmod(sin(float(i) * 78.233 + wave.pos.x * 0.0077 + wave.pos.y * 0.0191) * 15731.743, 1.0)
+			var rnd_c := fposmod(sin(float(i) * 39.346 + wave.pos.x * 0.0311 + wave.pos.y * 0.0117) * 24634.6345, 1.0)
+			var base: Vector2 = local[(i * 5) % n]
+			var theta := atan2(base.y, base.x)
+			var start_len := base.length() * radius * spread
+			var out_dir := Vector2.from_angle(angle + theta)
+			var life_p := clampf((dp - rnd_a * 0.25) / 0.75, 0.0, 1.0)
+			if life_p <= 0.0 or life_p >= 1.0:
+				continue
+			var off: Vector2 = out_dir * start_len + out_dir * ((8.0 + 26.0 * rnd_b) * ease(life_p, 0.55)) + dir * (10.0 * life_p) + Vector2(0.0, 6.0 * life_p * life_p)
+			var pos: Vector2 = (to_screen(center) - position + off * k) if cavern != null else center + off
+			pos = (pos / QI_PIXEL).round() * QI_PIXEL
+			var block: float = maxf(QI_PIXEL, roundf((5.0 - 2.0 * life_p) * k / QI_PIXEL) * QI_PIXEL)
+			var a := pow(1.0 - life_p, 1.3) * (0.55 + 0.45 * rnd_c)
+			c.draw_rect(Rect2(pos - Vector2(block, block) * 0.5, Vector2(block, block)), Color(tint, a))
 
 
 ## 发光槽绘制：图集一格（320）+ 着色器做像素块采样 / 高物遮挡 / 渐隐
@@ -1046,16 +1124,28 @@ func _draw_wave_sprite(c: CanvasItem, mat: ShaderMaterial, st: Dictionary) -> vo
 	mat.set_shader_parameter("cell_size", QI3_CELL_UV)
 	mat.set_shader_parameter("fade", float(st.fade))
 	mat.set_shader_parameter("cover_cut", float(st.cut))
+	# 高物遮挡层（over_view）是按整个画面内容画的：画布像素 → 高物层 UV
+	var cover_scale := _qi_cover_uv_scale()
+	mat.set_shader_parameter("cover_uv_scale", cover_scale)
+	mat.set_shader_parameter("cover_origin_uv", get_global_transform_with_canvas().origin * cover_scale)
 	var ss: float = st.px_size
 	var region := Rect2(st.cell_origin * QI3_SHEET_SIZE, Vector2(QI3_CELL, QI3_CELL))
 	c.draw_texture_rect_region(sheet, Rect2(st.origin, Vector2(ss, ss)), region, Color.WHITE)
 
 
 ## 阴影动画层：随帧变化的贴地柔和投影（F1 短小 → F4–F5 最长最清晰 → F6 淡散 → F8 消失）；被高物挡住的部分由着色器挖掉
+## 画面内容像素 → 高物遮挡层 UV 的比例（over_view 贴图铺满整个画面内容区域）
+func _qi_cover_uv_scale() -> Vector2:
+	var rect := get_viewport_rect().size
+	if rect.x < 1.0 or rect.y < 1.0:
+		return Vector2.ONE
+	return Vector2(1.0 / rect.x, 1.0 / rect.y)
+
+
 func _draw_wave_shadows(c: CanvasItem) -> void:
 	for wave: Run.Shot in run.waves:
 		var st := _qi_wave_state(wave)
-		if st.is_empty():
+		if st.is_empty() or not bool(st.get("shadow", true)):
 			continue
 		var frame: int = st.frame
 		var fade: float = st.fade
@@ -1070,15 +1160,22 @@ func _draw_wave_shadows(c: CanvasItem) -> void:
 		var sh_c := sc + dirv * (size * 0.04) + Vector2(0.0, size * 0.27)
 		var rx := size * 0.40 * grow
 		var ry := size * 0.115 * grow
+		var cover_scale := _qi_cover_uv_scale()
+		var cover_off: Vector2 = c.get_global_transform_with_canvas().origin
 		for ring in 9:
 			var tt := 1.0 - float(ring) / 9.0
 			var rr := 0.34 + 0.66 * tt
 			var a := sh_a * (0.08 + 0.20 * tt) * fade
 			var pts := PackedVector2Array()
+			var cols := PackedColorArray()
+			var uvs := PackedVector2Array()
 			for i in 32:
 				var ang := TAU * float(i) / 32.0
-				pts.append(sh_c + Vector2(cos(ang) * rx * rr, sin(ang) * ry * rr))
-			c.draw_colored_polygon(pts, Color(0.015, 0.022, 0.036, a))
+				var pt := sh_c + Vector2(cos(ang) * rx * rr, sin(ang) * ry * rr)
+				pts.append(pt)
+				cols.append(Color(0.015, 0.022, 0.036, a))
+				uvs.append((pt + cover_off) * cover_scale)
+			c.draw_polygon(pts, cols, uvs)
 
 
 func _blade_petal(center: Vector2, radius: float, angle: float, span: float,

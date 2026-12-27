@@ -1,5 +1,44 @@
 # 开发记录
 
+## 2026-12-28 修复「剑气很短就消失（像碰到地图）」+ 撞墙消散/残辉动画（v1.96，versionCode 97）
+
+- **现象**：① 蛛巢深渊里贴墙/走廊放剑气，明明没碰到石头，月牙刚出手就在原地消散；② 撞到硬材质（墙/摆件）后剑气只是 0.1 秒原地线性淡出，没有消散动画，也没有残辉。
+- **根因**：
+  - ① 旧 `run._wave_wall_contact` 用扇环采样（弧心 `wave.pos - dir*0.84R`，半径 0.5R~1.3R，张角 ±span≈±1.12~1.22 rad=±64°~70°）。实测图集 `assets/fx/qi3d/base_E.bin`（4×2 格、每格 320px，1R≈96.5 贴图像素）月牙可见主体（alpha×max(rgb)≥0.30 最大连通块）前缘只到 1.28R（相对格中心）、横向半宽仅 0.60R；旧扇环侧翼在 ±70° 方向横向达 1.22R（=54px width1 / 88px 满蓄 1.65），比可见月牙宽一倍多 → 贴墙/走廊出手时看不见的侧翼先撞到 38px 网格实心墙，刚出手就消散。同时旧伤害多边形前缘相对 `wave.pos` 只探出 0.16R（贴图 0.44R），旧判定用精确角而贴图按 45° 档位选图，自由瞄准时朝向也有偏差。
+  - ② 旧版撞硬材质仅设 `Shot.dissipate=0.10s`，`battlefield.gd` 里只把 alpha 乘线性衰减（帧冻结），另有 combat_feedback 的 0.11s 命中火花；没有消散动画与残辉（飞满时长末段只有 `life/0.32` 渐隐 + 第 8 帧碎散图）。
+- **修复**：
+  - `run.gd`：新增 `QI_FRAME_TICKS`、`QI_OUTLINE_ANGLES`、`QI_OUTLINE_RADII`（8 帧×角度半径表，由新增 `tools/qi_outline_table.py` 从 `base_E.bin` 掩码最大连通块实测生成，左右镜像）；`qi_frame_at` / `qi_outline` / `qi_sprite_angle`（45° 档位，与绘制 `di` 同公式）/ `_wave_polygon`；`_wave_wall_contact` 改为沿轨迹每 4px 采样、对轮廓多边形 AABB 内实心格用 `Geometry2D.intersect_polygons` 精确相交（返回相交重心作 contact）；敌人/虫卵命中沿用同一轮廓多边形（`_arc_polygon_touches_circle`），墙/摆件/敌人/虫卵共用同一份贴图轮廓，做到「看到哪里打到哪里」；删除旧 `WAVE_ARC_STEPS` / `WAVE_HARD_RADIUS_SCALE`（run.gd 内）。`QI_DISSIPATE_TIME` 0.10→0.28s，新增 `QI_AFTERGLOW_TIME=0.50s`、`Shot.afterglow`（写入/读取存档）；`update_waves` 状态机：飞行 → 消散 0.28s（原地）→ 残辉 0.50s（原地）→ 移除，两阶段不移动不结算命中；龙族 `pierce` 不变。
+  - `battlefield.gd`：`QI_SLOT_COUNT` 6→8；新增 `QI_AFTERGLOW_TIME=0.50`、`QI_AFTERGLOW_FRAME=5`、`QI_AFTERGLOW_ALPHA=0.34`；`_qi_wave_state` 增加消散分支（帧推进到碎散帧 7、scale 1→1.22、fade=`(1-dp)^1.35`、前半段保留贴地影）与残辉分支（图集第 5 帧、scale 1.16→1.32、fade=`0.34*smoothstep(0,0.12,ap)*(1-ap)^1.5`、无阴影），新增 `shadow` 标志供 `_draw_wave_shadows` 跳过；新增加色碎光层 `_qi_fx`（`QiFxDraw`，`CanvasItemMaterial BLEND_MODE_ADD`，位于前后发光槽之后、`_over` 之前）与 `_draw_qi_fx`（16 个确定性像素块从轮廓外飞散，HD-2D 走 `to_screen/_near` 换算，不占用 run 随机数）。
+  - 新增 `tests/qi_collision_test.gd`（轮廓表/多边形/墙碰撞/消散残辉状态机回归）、`tools/qi_outline_table.py`（`--overlay` 可出叠加校验图）。
+- **量化对比**（真实蛛巢第 1 层 seed 4567，240 个合法出手位×16 方向，<60px 就消散占比）：width=1.0 旧 48.3% → 新 25.0%；width=1.65（满蓄）旧 68.8% → 新 33.3%（新版剩余部分是正对墙的自然撞墙）；平均飞行距离 91→152px / 53→123px。
+- **独立审核**（子 Agent）：
+  - 代码审核 PASS：独立复测图集 8 帧前缘/半宽、重跑 `qi_outline_table.py` 与 `run.gd` 常量逐值一致（0 不匹配）；墙碰撞遍历方向/插值/OOB/关门/穿透/硬材质路径均正确；性能 34µs/次 vs 旧 148µs/次（约快 4.2 倍）；残留低严重级观察项 4 条（测试仅断言静态表、缺前缘追击用例、消散末段 scale 1.22→残辉 1.16 在 alpha≈0 时交接、碎光不走 cover_cut）不阻塞。
+  - 真机视觉验收 PASS（Windows RTX 4070 Vulkan Forward+，1600×900 CANVAS_ITEMS，探针跑真实 Main.tscn 蛛巢第 1 层）：贴墙平行发射飞 27 tick≈397px 才撞右端墙（旧版 tick0 即消散）；正对墙 tick11 `pos=(479,558)` 接触墙格 (11,13)、gap_x=20px 未插墙；消散 8 帧≈0.267s、残辉 16 帧≈0.533s、`seen_glow=true`、残辉阶段无地面阴影、无闪回/遮挡错误；普通飞行月牙完整（v1.95 渲染未回退）；stderr 0 字节、无 SCRIPT/shader 报错。
+- **验证**（vm headless）：`qi_collision_test`、`migration_smoke`、`attack_token_test`、`data_system_test`、`jux_phantom_test`、`jux_blink_test`、`treasure_smoke_test`、`demon_rage_pursuit_test`、`spider_combat_test`、`spider_reaper_test`、`town_ui_test`、`cavern_layout_test`、`cavern_props_test` 全部 PASS（回退旧扇环的副本上 `qi_collision_test` 可复现原 bug 失败）。
+- **版本**：`export_presets.cfg` 升至 `version/code=97`、`version/name="1.96"`、Windows `file_version/product_version="1.96.0.0"`（含上一轮 v1.95 未提交的 PC 拉伸月牙修复一并入库）。
+- **构建 v1.96**：
+  - `apk/冷刃回廊.apk`：125,009,875 B，md5 `3b2d0dba2fee07ced52305c145921ffe`，`--export-debug "Android"` 导出，aapt2 确认 versionCode 97 / versionName 1.96，debug 签名，仅 arm64-v8a，包内 `assets/fx/qi3d/` 24 个 `.bin`，无 tools/tmp 残留，已删 `.idsig`。
+  - `exe/冷刃回廊.exe`：200,886,192 B，md5 `bdbfa7c6487f72d02727e4667d5efe5b`，PE32+ 单文件（内嵌 pck），FileVersion/ProductVersion 1.96.0.0。
+- 构建产物未入库；本次改动已本地 commit，待用户确认后推送 origin/master。
+
+## 2026-12-28 修复 PC 实机「剑气只有贴地阴影、没有月牙光效」+ 构建 v1.95（versionCode 96）
+
+- **现象**：v1.94 在 PC 上实机游玩时，剑气仍有判定与地面椭圆阴影，但发光月牙完全不显示（Android / 960×600 小窗不复现）。
+- **根因**：PC 洞窟里 `Main._sync_pc_title_scale_mode()` 会把 root window 切到 `Window.CONTENT_SCALE_MODE_CANVAS_ITEMS`，窗口被拉伸后渲染目标 `rt` 远大于画面内容（1600×900 → rt 2400×1348；1920×1080 → rt 3455×1941），而 `shaders/qi_glow.gdshader` 的像素栅格与遮挡采样用的是 `SCREEN_UV / SCREEN_PIXEL_SIZE`（屏幕像素），`rect_origin` 却是画布内容坐标（1:1）；两者对不上导致 `uv01` 整块越界被 `discard`，整个月牙不绘。阴影层 `_draw_wave_shadows` 走 `draw_colored_polygon`，不依赖屏幕 UV，所以只看得见影子。
+- **修复**（`battlefield.gd`、`shaders/qi_glow.gdshader`、`shaders/qi_shadow.gdshader`）：
+  - `qi_glow.gdshader`：不再用 `SCREEN_UV/SCREEN_PIXEL_SIZE`；由绘制矩形自身的 `UV → uv01_in → local_px = rect_origin + uv01_in*rect_size` 还原画布局部像素再量化到 `pixel`（2px）栅格；遮挡采样改用 `block_center * cover_uv_scale + cover_origin_uv`（新增 uniform `cover_uv_scale`、`cover_origin_uv`）。4×4 盒式平均、`blend_add, unshaded`、fade / cover_cut 逻辑不变。
+  - `qi_shadow.gdshader`：遮挡采样改为 `texture(cover_tex, UV)`，UV 由 `_draw_wave_shadows` 的 `draw_polygon(pts, cols, uvs)` 传入（画布像素 × `cover_uv_scale` + 高物层原点偏移）。
+  - `battlefield.gd`：`_qi_wave_state` 去掉 `get_global_transform_with_canvas()` 换算，`corner = sc - size/2` 直接在战场局部（=画面内容像素）对齐 2px 栅格；`_draw_wave_sprite` 新增 `cover_uv_scale/cover_origin_uv` 参数；新增 `_qi_cover_uv_scale()`（`1 / get_viewport_rect().size`）；`_draw_wave_shadows` 改 `draw_polygon` 带 UV。
+- **验证**（Windows 真机 RTX 4070 Vulkan Forward+，探针 exe = 仓库 fc7fceb + 本修复 + `_probe_main.gd`，跑真实 Main.tscn / cavern / run.tick 满蓄放剑气）：
+  - 修复前：`CANVAS_ITEMS` 1600×900 复现「有阴影无月牙」；`VIEWPORT` 模式一切正常。
+  - 修复后：A(VIEWPORT 1067) / B(CANVAS 1600×900，rt 2400×1348) / C(CANVAS 1920×1080，rt 3455×1941) / D(CANVAS 1067) / E(1920×1080 朝北，后层槽) 五个环境全部出月牙，2px 像素块正确；C/E 中墓碑等摆件的 `over_view` 遮挡仍能正确挖掉被挡部分；日志 `PROBE_DONE` 无 shader 报错。
+  - vm headless 回归：`--import` 干净；`attack_token_test`、`migration_smoke`、`data_system_test` 均 PASS（`custom_samplers` 报错为 headless dummy 渲染器既有无害噪声）。
+- **版本**：`export_presets.cfg` 升至 `version/code=96`、`version/name="1.95"`、Windows `file_version/product_version="1.95.0.0"`。
+- **构建 v1.95**：
+  - `apk/冷刃回廊.apk`：124,997,422 B，md5 `15a69e24de9b7c16b0c2eaa416a7e307`，aapt2 确认 versionCode 96 / versionName 1.95，debug 签名。
+  - `exe/冷刃回廊.exe`：200,882,272 B，md5 `c723338af97fab14c3be440f9d85e084`，PE32+ 单文件（内嵌 pck）。
+- 构建产物未入库；本轮改动未 commit/push。
+
 ## 2026-12-27 合并剑气 v4（八向 2D「月牙·流光」图集 + 硬材质消散 + 屏幕方向补偿），重构 v1.94（versionCode 95）
 
 - **来源**：上一会话在临时副本 `.work_sword_qi_dbl/ingame/Godot`（基于 `d7e35de`）做的整套剑气改造，此前从未进正式仓库。本轮以 `d7e35de` 为 base、当前 `3fdcc6b`+攻击令牌为 ours、临时副本为 theirs 做三方合并，落在 `battlefield.gd`、`run.gd`、`Main.gd`、`cavern/cavern.gd` 四个文件；只有 `battlefield.gd` `_ready()` 一处冲突（新到的 `reapers` 节点与剑气三层槽位并留，前层槽仍排在 `_over` 之前）。
