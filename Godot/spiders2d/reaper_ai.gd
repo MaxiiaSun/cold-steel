@@ -5,6 +5,7 @@ extends RefCounted
 ## charge_angle 是身子朝哪：地面坐标里的角度，只取八向。画面把地面前后压扁，所以先除以 depth 再算角度和距离。
 
 const LOCK := 0.12                                     # 出手前这么久不再跟着主角调整，留给玩家躲
+const LIMB_JOINTS := 4                                 # shade.json 每条腿 / 镰刀臂占几个关节点
 
 
 static func ready(enemy) -> void:
@@ -239,3 +240,182 @@ static func _carry(run, enemy, spec: Dictionary, move: Dictionary) -> void:
 	run.player.pos = run.dungeon.move_circle(run.player.pos, run.PLAYER_RADIUS, spot - run.player.pos)
 	run.player.input_lock = maxf(run.player.input_lock, 0.1)
 	run.player.invulnerable = maxf(run.player.invulnerable, 0.1)
+
+
+static func has_hitzones(enemy) -> bool:
+	if enemy.ai != "reaper":
+		return false
+	return not spec_of(enemy).get("hitzones", []).is_empty()
+
+
+static func _pose_frame(enemy) -> Array:
+	var shade := DataRegistry.reaper_shade()
+	var moves: Dictionary = shade.get("moves", {})
+	if moves.is_empty():
+		return []
+	var act: String = enemy.act if enemy.act != "" and moves.has(enemy.act) else act_for(enemy, "idle")
+	var frames: Array = moves.get(act, [])
+	if frames.is_empty():
+		return []
+	var fps := float(shade.get("fps", 24.0))
+	var idx := clampi(roundi(enemy.act_age * fps), 0, frames.size() - 1) if enemy.act != "" else posmod(roundi(enemy.walk_time * fps), frames.size())
+	return frames[idx]
+
+
+static func _world_joint(frame: Array, index: int, enemy, spec: Dictionary) -> Vector2:
+	var base := index * 3
+	if base + 1 >= frame.size():
+		return enemy.pos
+	var local := Vector2(float(frame[base]), float(frame[base + 1])) * 0.1
+	return enemy.pos + to_map(local.rotated(enemy.charge_angle) * float(spec.scale), spec)
+
+
+static func _pack_zone(zone: Dictionary, impact_pos: Vector2) -> Dictionary:
+	return {
+		"id": str(zone.id),
+		"name": str(zone.name),
+		"material": str(zone.material),
+		"multiplier": float(zone.multiplier),
+		"impact_pos": impact_pos,
+	}
+
+
+static func _point_in_arc(point: Vector2, radius: float, origin: Vector2, center: float, reach: float, half_arc: float) -> bool:
+	var offset := point - origin
+	var dist := offset.length()
+	if dist > reach + radius:
+		return false
+	if dist <= radius:
+		return true
+	var arc_pad := 0.12 + asin(clampf(radius / maxf(dist, radius + 0.001), 0.0, 0.5))
+	return absf(angle_difference(center, offset.angle())) <= half_arc + arc_pad
+
+
+static func _point_touches_poly(poly: PackedVector2Array, point: Vector2, radius: float) -> bool:
+	if Geometry2D.is_point_in_polygon(point, poly):
+		return true
+	var r2 := radius * radius
+	var n := poly.size()
+	for i in n:
+		var closest := Geometry2D.get_closest_point_to_segment(point, poly[i], poly[(i + 1) % n])
+		if point.distance_squared_to(closest) <= r2:
+			return true
+	return false
+
+
+## 挥砍扇形命中的葬刀蛛部位（按带符号表面距离取最近的那一块：越深入部位内部或挡在前面的先吃刀）
+static func hit_in_arc(enemy, origin: Vector2, angle: float, reach: float, half_arc: float, arc_offset := 0.0) -> Dictionary:
+	var spec := spec_of(enemy)
+	var frame := _pose_frame(enemy)
+	if frame.is_empty():
+		return {}
+	var center := angle + deg_to_rad(arc_offset)
+	var scale := float(spec.scale)
+	var best_dist := INF
+	var best := {}
+	for zone: Dictionary in spec.hitzones:
+		var r := float(zone.radius) * scale
+		if zone.shape == "point":
+			var p := _world_joint(frame, int(zone.point), enemy, spec)
+			if _point_in_arc(p, r, origin, center, reach, half_arc):
+				var dist := origin.distance_to(p)
+				var surf := dist - r
+				if surf < best_dist:
+					best_dist = surf
+					var impact := p + (p.direction_to(origin) * minf(r, dist) if dist > 0.001 else Vector2.ZERO)
+					best = _pack_zone(zone, impact)
+		elif zone.shape == "capsules":
+			for group: int in zone.groups:
+				for k in LIMB_JOINTS - 1:
+					var a := _world_joint(frame, group * LIMB_JOINTS + k, enemy, spec)
+					var b := _world_joint(frame, group * LIMB_JOINTS + k + 1, enemy, spec)
+					var samples: Array[Vector2] = [Geometry2D.get_closest_point_to_segment(origin, a, b), a, a.lerp(b, 0.33), a.lerp(b, 0.67), b]
+					for pt in samples:
+						if _point_in_arc(pt, r, origin, center, reach, half_arc):
+							var dist := origin.distance_to(pt)
+							var surf := dist - r
+							if surf < best_dist:
+								best_dist = surf
+								var impact := pt + (pt.direction_to(origin) * minf(r, dist) if dist > 0.001 else Vector2.ZERO)
+								best = _pack_zone(zone, impact)
+	return best
+
+
+## 直线突进斩（影袭）命中的葬刀蛛部位，取沿途最先撞到的那一块
+static func hit_on_segment(enemy, from_pt: Vector2, to_pt: Vector2, pad: float) -> Dictionary:
+	var spec := spec_of(enemy)
+	var frame := _pose_frame(enemy)
+	if frame.is_empty():
+		return {}
+	var scale := float(spec.scale)
+	var best_dist := INF
+	var best := {}
+	for zone: Dictionary in spec.hitzones:
+		var r := float(zone.radius) * scale + pad
+		var r2 := r * r
+		if zone.shape == "point":
+			var p := _world_joint(frame, int(zone.point), enemy, spec)
+			var q := Geometry2D.get_closest_point_to_segment(p, from_pt, to_pt)
+			if p.distance_squared_to(q) <= r2:
+				var d := from_pt.distance_to(q) - r
+				if d < best_dist:
+					best_dist = d
+					best = _pack_zone(zone, p)
+		elif zone.shape == "capsules":
+			for group: int in zone.groups:
+				for k in LIMB_JOINTS - 1:
+					var a := _world_joint(frame, group * LIMB_JOINTS + k, enemy, spec)
+					var b := _world_joint(frame, group * LIMB_JOINTS + k + 1, enemy, spec)
+					var cross: Variant = Geometry2D.segment_intersects_segment(from_pt, to_pt, a, b)
+					if cross is Vector2:
+						var hit_pt: Vector2 = cross
+						var d := from_pt.distance_to(hit_pt) - r
+						if d < best_dist:
+							best_dist = d
+							best = _pack_zone(zone, hit_pt)
+						continue
+					for candidate: Vector2 in [a, b, Geometry2D.get_closest_point_to_segment(from_pt, a, b), Geometry2D.get_closest_point_to_segment(to_pt, a, b)]:
+						var q := Geometry2D.get_closest_point_to_segment(candidate, from_pt, to_pt)
+						if candidate.distance_squared_to(q) <= r2:
+							var d := from_pt.distance_to(q) - r
+							if d < best_dist:
+								best_dist = d
+								best = _pack_zone(zone, candidate)
+	return best
+
+
+## 剑气扫掠多边形命中的葬刀蛛部位，取表面离上一帧起点最近的那一块
+static func hit_in_polygons(enemy, polys: Array[PackedVector2Array], near_from: Vector2) -> Dictionary:
+	var spec := spec_of(enemy)
+	var frame := _pose_frame(enemy)
+	if frame.is_empty():
+		return {}
+	var scale := float(spec.scale)
+	var best_dist := INF
+	var best := {}
+	for zone: Dictionary in spec.hitzones:
+		var r := float(zone.radius) * scale
+		if zone.shape == "point":
+			var p := _world_joint(frame, int(zone.point), enemy, spec)
+			for poly in polys:
+				if _point_touches_poly(poly, p, r):
+					var d := near_from.distance_to(p) - r
+					if d < best_dist:
+						best_dist = d
+						best = _pack_zone(zone, p)
+					break
+		elif zone.shape == "capsules":
+			for group: int in zone.groups:
+				for k in LIMB_JOINTS - 1:
+					var a := _world_joint(frame, group * LIMB_JOINTS + k, enemy, spec)
+					var b := _world_joint(frame, group * LIMB_JOINTS + k + 1, enemy, spec)
+					for step_i in 5:
+						var pt := a.lerp(b, float(step_i) * 0.25)
+						for poly in polys:
+							if _point_touches_poly(poly, pt, r):
+								var d := near_from.distance_to(pt) - r
+								if d < best_dist:
+									best_dist = d
+									best = _pack_zone(zone, pt)
+								break
+	return best

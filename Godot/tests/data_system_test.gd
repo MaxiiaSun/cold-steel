@@ -561,16 +561,16 @@ func _test() -> void:
 	var flesh_target := main_run.spawn_enemy(Run.EnemyType.CASTER, Dungeon.CENTER + Vector2(60, 0))
 	main_run.damage_enemy(flesh_target, 5.0, Vector2.RIGHT * 80.0, false)
 	var flesh_impact = fb._impacts.get(flesh_target)
-	_check(flesh_impact != null and flesh_impact.material_id == "flesh" and flesh_impact.blood and not flesh_impact.armored,
-		"Flesh enemy should emit flesh material impact")
+	_check(flesh_impact != null and flesh_impact.material_id == "flesh" and flesh_impact.blood and not flesh_impact.spark and not flesh_impact.armored,
+		"Flesh enemy should emit blood-only flesh material impact")
 	_check(fb._flesh_player.playing, "Flesh material hit should play flesh sound")
 
 	fb.clear()
 	var metal_target := main_run.spawn_enemy(Run.EnemyType.GUARDIAN, Dungeon.CENTER + Vector2(90, 0))
 	main_run.damage_enemy(metal_target, 5.0, Vector2.RIGHT * 80.0, false)
 	var metal_impact = fb._impacts.get(metal_target)
-	_check(metal_impact != null and metal_impact.material_id == "metal" and not metal_impact.blood and metal_impact.armored,
-		"Metal enemy should emit metal material impact")
+	_check(metal_impact != null and metal_impact.material_id == "metal" and not metal_impact.blood and metal_impact.spark and metal_impact.armored,
+		"Metal enemy should emit spark-only metal material impact")
 	_check(fb._metal_player.playing, "Metal material hit should play metal sound")
 
 	fb.clear()
@@ -578,8 +578,8 @@ func _test() -> void:
 	egg.pos = Dungeon.CENTER + Vector2(40, 40)
 	main_run._damage_egg(egg, Vector2.RIGHT)
 	var egg_impact = fb._impacts.get(egg)
-	_check(egg_impact != null and egg_impact.material_id == "chitin" and egg_impact.blood and not fb.holds_impact_target(egg),
-		"Egg hit should emit chitin impact without freezing combat")
+	_check(egg_impact != null and egg_impact.material_id == "chitin" and egg_impact.blood and egg_impact.spark and not fb.holds_impact_target(egg),
+		"Egg hit should emit chitin impact with blood and sparks without freezing combat")
 	_check(fb._sound_players["chitin"].playing and not fb._flesh_player.playing, "Chitin hit should play its own sound")
 	for mat: Dictionary in Data.materials():
 		_check(fb._sound_players.has(mat.sound_key) and fb._sound_players[mat.sound_key].stream != null, "Material %s has no hit sound of its own" % mat.id)
@@ -638,6 +638,35 @@ func _test() -> void:
 	_check([hit.call(), hit.call()] == [0.0, 0.0], "Shield must recover after a while")
 	wait.call(float(front.block_reset) + 0.05)
 	_check([hit.call(), hit.call(), hit.call(), hit.call()] == [0.0, 0.0, 0.0, 2.0], "Block count must reset when left alone")
+
+	# 葬刀蛛腿部与镰刀臂为金属材质，命中播放金属受击音且倍率生效
+	fb.clear()
+	var reaper := main_run.spawn_enemy(Run.EnemyType.SPIDER_REAPER, Dungeon.CENTER + Vector2(120, 0))
+	reaper.charge_angle = 0.0
+	var r_spec := ReaperAi.spec_of(reaper)
+	var leg_world: Vector2 = reaper.pos + ReaperAi.to_map(Vector2(-5.0, 27.5) * float(r_spec.scale), r_spec)
+	var leg_hz := ReaperAi.hit_in_arc(reaper, leg_world + Vector2(0, 35), -PI * 0.5, 60.0, deg_to_rad(50.0))
+	var r_hp_before := reaper.hp
+	main_run.damage_enemy(reaper, 20.0, Vector2.UP * 80.0, false, false, true, leg_hz)
+	var reaper_impact = fb._impacts.get(reaper)
+	_check(leg_hz.get("id", "") == "leg" and is_equal_approx(r_hp_before - reaper.hp, 3.0), "Reaper leg hit must deal 15% damage")
+	_check(reaper_impact != null and reaper_impact.material_id == "metal" and reaper_impact.armored and reaper_impact.spark and not reaper_impact.blood,
+		"Reaper leg hit must emit spark-only metal material impact")
+	_check(fb._metal_player.playing, "Reaper leg hit must play metal hit sound")
+	_check(not bool(Data.material("flesh").spark) and not bool(Data.material("dead_flesh").spark),
+		"All flesh materials must disable sparks")
+	var abd_world: Vector2 = reaper.pos + ReaperAi.to_map(Vector2(-10.1, 0.8) * float(r_spec.scale), r_spec)
+	var abd_hz := ReaperAi.hit_in_arc(reaper, abd_world + Vector2(-45, 0), 0.0, 60.0, deg_to_rad(50.0))
+	main_run.damage_enemy(reaper, 10.0, Vector2.RIGHT * 80.0, false, false, true, abd_hz)
+	var abd_impact = fb._impacts.get(reaper)
+	_check(abd_hz.get("id", "") == "abdomen" and abd_impact != null and abd_impact.material_id == "flesh" and abd_impact.blood and not abd_impact.spark,
+		"Reaper abdomen hit must emit blood-only flesh impact")
+	var head_world: Vector2 = reaper.pos + ReaperAi.to_map(Vector2(5.0, 0.0) * float(r_spec.scale), r_spec)
+	var head_hz := ReaperAi.hit_in_arc(reaper, head_world + Vector2(20, 0), PI, 35.0, deg_to_rad(45.0))
+	main_run.damage_enemy(reaper, 10.0, Vector2.LEFT * 80.0, false, false, true, head_hz)
+	var head_impact = fb._impacts.get(reaper)
+	_check(head_hz.get("id", "") == "head" and head_impact != null and head_impact.material_id == "chitin" and head_impact.blood and head_impact.spark,
+		"Reaper head hit must emit chitin impact with blood and sparks")
 
 	# 主角动作音效表与触发校验
 	var hero_audio = scene.hero_audio
