@@ -167,7 +167,7 @@ func close_focus() -> void:
 	ui.hold_keys()
 
 
-## 回廊之门先打开区域页，选好从哪里出发
+## 回廊之门先打开副本页，选好再出发
 func activate(id: String) -> void:
 	var pt := _point(id)
 	if hosted and not pt.is_empty() and int(pt.tab) < 0:

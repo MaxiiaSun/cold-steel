@@ -13,8 +13,6 @@ const CENTER := Vector2(480, 300)
 const START := Vector2(480, 354.72)
 const DIRECTIONS := [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
 const INTRO_THEME := 1
-const BLOODSTONE_THEME := 0
-const BLOODSTONE_FLOORS := 3
 const BLOODSTONE_SINGLE_COUNT := 6
 
 class Obstacle:
@@ -103,6 +101,8 @@ class Room:
 	var eggs_rolled := false
 	var variant := 0
 	var broken_fixtures: Array[int] = []
+	var guard := ""                      ## 守关的怪（enemies.json 的 id）：下层之门那间只刷它一只，按 Boss 房的格局长
+	var lair := false                    ## 主题末层那间固定的首领房：不随种子变，见 dungeon.json 的 cavern.lair
 
 	func _init(location: Vector2i, room_kind: int) -> void:
 		cell = location
@@ -147,6 +147,8 @@ class Room:
 			"eggs_rolled": eggs_rolled,
 			"variant": variant,
 			"broken_fixtures": broken_fixtures.duplicate(),
+			"lair": lair,
+			"guard": guard,
 		}
 
 	static func from_save_dict(data: Dictionary) -> Room:
@@ -165,6 +167,8 @@ class Room:
 		room.spawned = bool(data.get("spawned", false))
 		room.eggs_rolled = bool(data.get("eggs_rolled", false))
 		room.variant = int(data.get("variant", 0))
+		room.lair = bool(data.get("lair", false))
+		room.guard = str(data.get("guard", ""))      # 旧存档没有：那一层照旧刷小怪
 		var broken_raw = data.get("broken_fixtures", [])
 		if typeof(broken_raw) == TYPE_ARRAY:
 			for raw_id in broken_raw:
@@ -206,10 +210,12 @@ var index := 0
 var depth := 0
 var theme := 0
 var door_open := false
-# 区域固定推进顺序（不再随机洗牌）：蛛巢深渊 → 血石地窟(3层) → 枯骨祭坛 → 熔铁铸庭 → 丝网回廊 → 无冠王庭 → 残刃之底
+# 区域固定推进顺序（不再随机洗牌），每个区域几层见 dungeon.json 的 floors：蛛巢深渊 → 血石地窟 → 枯骨祭坛 → 熔铁铸庭 → 丝网回廊 → 无冠王庭 → 残刃之底
+const MAX_LINKS := 3                      ## 按规则长出来的房间最多几扇门，免得四通八达
 const CANONICAL_THEMES: Array[int] = [1, 0, 2, 3, 4, 5, 6]
-var theme_order: Array[int] = [1, 0, 0, 0, 2, 3, 4, 5, 6]
+var theme_order: Array[int] = []         ## 这个副本每层是哪个主题；存进存档，层数改了也不影响打到一半的旧档
 var forced_start_theme := -1
+var gate := -1                           ## 下层之门在哪间房：离起点最远的那间；-1 是没有固定的门，清完全层才开
 var map_seed := 0
 var size := SIZE                         ## 当前房间的格数
 var layout: CavernLayout.Layout = null   ## 当前房间的洞窟格局；单屏房间为 null
@@ -237,6 +243,7 @@ func to_save_dict() -> Dictionary:
 		"door_open": door_open,
 		"theme_order": order_out,
 		"forced_start_theme": forced_start_theme,
+		"gate": gate,
 		"map_seed": str(map_seed),
 		"cavern_version": CavernLayout.VERSION,
 		"tiles": Marshalls.raw_to_base64(tiles),
@@ -262,6 +269,7 @@ func from_save_dict(data: Dictionary) -> bool:
 	theme = int(data.get("theme", 0))
 	door_open = bool(data.get("door_open", rooms[index].cleared))
 	forced_start_theme = int(data.get("forced_start_theme", -1))
+	gate = clampi(int(data.get("gate", -1)), -1, rooms.size() - 1)     # 旧存档没有这一项，仍按清完全层开门
 	map_seed = int(str(data.get("map_seed", "0")))
 	theme_order.clear()
 	var order_raw = data.get("theme_order", [])
@@ -270,6 +278,10 @@ func from_save_dict(data: Dictionary) -> bool:
 			theme_order.append(int(t))
 	else:
 		theme_order.assign([1, 0, 0, 0, 2, 3, 4, 5, 6])
+	var last := depth                            # 旧存档里存着一整条路线：只留到眼下这个副本的最后一层
+	while last + 1 < theme_order.size() and theme_order[last + 1] == theme_at(depth):
+		last += 1
+	theme_order.resize(mini(theme_order.size(), last + 1))
 	var raw_tiles := str(data.get("tiles", ""))
 	if not raw_tiles.is_empty():
 		tiles = Marshalls.base64_to_raw(raw_tiles)
@@ -282,7 +294,9 @@ func from_save_dict(data: Dictionary) -> bool:
 	return true
 
 func floor_count() -> int:
-	return maxi(theme_order.size(), BLOODSTONE_FLOORS - 1 + Data.theme_count())
+	if theme_order.is_empty():
+		_roll_themes(null)
+	return theme_order.size()
 
 ## 这间房有多靠近 Boss 房：最远的刷怪房是 0，紧挨着的是 1；按要走几间房算。没有 Boss 的层，改看离起点多远
 func boss_nearness(room_index: int) -> float:
@@ -314,10 +328,13 @@ func _steps_from(from: int) -> PackedInt32Array:
 				queue.append(next)
 	return steps
 
+## 一个主题连着几层时，只有最后一层有 Boss，前面几层清完战斗房就开门
 func has_boss() -> bool:
-	if theme_at(depth) == BLOODSTONE_THEME and depth + 1 < floor_count() and theme_at(depth + 1) == BLOODSTONE_THEME:
-		return false
-	return true
+	return depth + 1 >= floor_count()
+
+## 内容档位：决定出哪些怪、哪种 Boss、有没有商店。副本各打各的，层号都从头数，靠主题的 tier 区分深浅
+func rank() -> int:
+	return Data.theme_tier(theme) + depth
 
 func generate(floor_index: int, rng: RandomNumberGenerator, allow_event := true) -> void:
 	depth = floor_index
@@ -325,10 +342,152 @@ func generate(floor_index: int, rng: RandomNumberGenerator, allow_event := true)
 		_roll_themes(rng)
 	map_seed = rng.seed
 	theme = theme_at(depth)
+	gate = -1
 	rooms.clear()
 	_layouts.clear()
 	_doors.clear()
 	_plans.clear()
+	if has_boss() and Data.theme_cavern(theme).has("lair"):
+		var den := Room.new(Vector2i(2, 1), Kind.BOSS)
+		den.lair = true
+		rooms.append(den)
+		_size_rooms()
+		enter(0)
+		return
+	var rule := Data.theme_floor_rule(theme, depth)
+	if rule.is_empty():
+		_walk_rooms(rng, allow_event)
+	else:
+		_grow_rooms(rule, rng, allow_event)
+		_deal_specials(rule.specials, rng, allow_event)
+		rooms[gate].guard = rule.guard
+	rooms[0].cleared = depth > 0
+	# 每层 10 套房间变体，洗牌后依次分配，同一层内尽量不重复
+	var deck: Array[int] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+	for i in range(deck.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp: int = deck[i]
+		deck[i] = deck[j]
+		deck[j] = tmp
+	for i in rooms.size():
+		rooms[i].variant = deck[i % deck.size()]
+	if theme == 0:
+		var layout_rng := RandomNumberGenerator.new()
+		for room in rooms:
+			layout_rng.seed = hash([rng.seed, depth, room.cell])
+			_place_bloodstone_obstacles(room, layout_rng)
+	_size_rooms()
+	enter(0)
+
+## 按这一层的规则长出房间图：先铺一条不回头的主路，走到头要经过 rooms 的 reach 成，尽头就是下层之门；
+## 再挂上岔路和死胡同，最后打通几处不抄近道的环路。奖励房不占 rooms 的名额，另外加在岔路上
+func _grow_rooms(rule: Dictionary, rng: RandomNumberGenerator, allow_event := true) -> void:
+	var wanted := rng.randi_range(rule.rooms.x, rule.rooms.y)
+	var far := mini(ceili(rule.reach * wanted), wanted - 1)
+	for use: String in rule.specials:
+		if use != "event" or allow_event:
+			wanted += int(rule.specials[use])
+	var tries := 0
+	while not _try_rooms(rule, wanted, far, rng):
+		tries += 1
+		if tries % 200 == 0:                     # 网格太挤，主路实在铺不下就短一间
+			far = maxi(1, far - 1)
+	gate = far
+	var pairs: Array[Vector2i] = []
+	for a in rooms.size():
+		for b in range(a + 1, rooms.size()):
+			if (rooms[a].cell - rooms[b].cell).length_squared() == 1 and not rooms[a].links.has(b):
+				pairs.append(Vector2i(a, b))
+	var loops := rng.randi_range(rule.loops.x, rule.loops.y)
+	while loops > 0 and not pairs.is_empty():
+		var pair: Vector2i = pairs.pop_at(rng.randi_range(0, pairs.size() - 1))
+		if maxi(rooms[pair.x].links.size(), rooms[pair.y].links.size()) >= MAX_LINKS:
+			continue
+		_link(pair.x, pair.y)
+		if _steps_from(0)[gate] == far and _route().size() == far + 1:
+			loops -= 1
+		else:                                    # 抄了近道，或把岔路变成了必经之路，撤回
+			rooms[pair.x].links.pop_back()
+			rooms[pair.y].links.pop_back()
+
+## 铺一次：主路走进死角或岔路没处长就算失败，由 _grow_rooms 重来
+func _try_rooms(rule: Dictionary, wanted: int, far: int, rng: RandomNumberGenerator) -> bool:
+	rooms.clear()
+	rooms.append(Room.new(Vector2i(rng.randi_range(0, rule.grid.x - 1), rng.randi_range(0, rule.grid.y - 1)), Kind.START))
+	var occupied := {rooms[0].cell: true}
+	var deep: Array[int] = [0]                   # 每间房离起点几步
+	var from := 0
+	var stuck := 0
+	while rooms.size() < wanted:
+		var trunk := rooms.size() <= far
+		if not trunk and (rooms.size() == far + 1 or rng.randf() < rule.branch):     # 换一间房另开一条岔路
+			from = rng.randi_range(0, rooms.size() - 1)
+		var open: Array[Vector2i] = []
+		var least := 9
+		for direction: Vector2i in DIRECTIONS:
+			var next := rooms[from].cell + direction
+			if occupied.has(next) or not Rect2i(Vector2i.ZERO, rule.grid).has_point(next):
+				continue
+			var crowd := DIRECTIONS.filter(func(d: Vector2i) -> bool: return occupied.has(next + d)).size()
+			if crowd < least:                    # 尽量往空处长，路才拉得开
+				least = crowd
+				open.clear()
+			if crowd == least:
+				open.append(next)
+		if open.is_empty() or rooms[from].links.size() >= MAX_LINKS or not trunk and deep[from] + 1 >= far:     # 岔路不能比门还远
+			stuck += 1
+			if trunk or stuck > 60:
+				return false
+			from = rng.randi_range(0, rooms.size() - 1)
+			continue
+		var cell := open[rng.randi_range(0, open.size() - 1)]
+		occupied[cell] = true
+		deep.append(deep[from] + 1)
+		rooms.append(Room.new(cell, Kind.FIGHT))
+		_link(from, rooms.size() - 1)
+		from = rooms.size() - 1
+	return true
+
+func _link(a: int, b: int) -> void:
+	rooms[a].links.append(b)
+	rooms[b].links.append(a)
+
+## 地图上能画出来的部分（战争迷雾）：rooms 去过的房间，links 两头都去过的通道，exits 去过的房间里通往没去过处的门 [房间, 方向]，
+## area 去过的房间占哪几格。没去过的房间在哪、是什么、一共多大，都不能从这里看出来
+func seen_map() -> Dictionary:
+	var seen := range(rooms.size()).filter(func(i: int) -> bool: return rooms[i].visited)
+	var out := {"rooms": seen, "links": [], "exits": [], "area": Rect2()}
+	for i: int in seen:
+		out.area = Rect2(rooms[i].cell, Vector2.ZERO) if i == seen[0] else out.area.expand(rooms[i].cell)
+		for link in rooms[i].links:
+			if not rooms[link].visited:
+				out.exits.append([i, rooms[link].cell - rooms[i].cell])
+			elif link > i:
+				out.links.append([i, link])
+	return out
+
+## 从起点到下层之门最短的路上有哪些房间
+func _route() -> Array:
+	var there := _steps_from(0)
+	var back := _steps_from(gate)
+	return range(rooms.size()).filter(func(i: int) -> bool: return there[i] + back[i] == there[gate])
+
+## 把岔路上的几间战斗房换成宝箱、商店、奇遇、休整，不占去下层之门的必经之路；宝箱优先放在死胡同里
+func _deal_specials(specials: Dictionary, rng: RandomNumberGenerator, allow_event: bool) -> void:
+	var route := _route()
+	var pool := range(1, rooms.size()).filter(func(i: int) -> bool: return not route.has(i))
+	for use: Array in [["treasure", Kind.TREASURE], ["shop", Kind.SHOP], ["event", Kind.EVENT], ["rest", Kind.REST]]:
+		if use[1] == Kind.EVENT and not allow_event:     # 已觉醒血脉就不再出奇遇
+			continue
+		for _i in mini(int(specials.get(use[0], 0)), pool.size()):
+			var ends := pool.filter(func(i: int) -> bool: return rooms[i].links.size() == 1) if use[1] == Kind.TREASURE else []
+			var from: Array = pool if ends.is_empty() else ends
+			var pick: int = from[rng.randi_range(0, from.size() - 1)]
+			pool.erase(pick)
+			rooms[pick].kind = use[1]
+
+## 没写规则的主题：在 5×3 格里随机走，挨着的房间全部打通
+func _walk_rooms(rng: RandomNumberGenerator, allow_event: bool) -> void:
 	var cell := Vector2i(2, 1)
 	var occupied := {cell: 0}
 	rooms.append(Room.new(cell, Kind.START))
@@ -368,7 +527,7 @@ func generate(floor_index: int, rng: RandomNumberGenerator, allow_event := true)
 		if not has_boss() or i != boss_index:
 			pool.append(i)
 	rooms[pool.pop_at(rng.randi_range(0, pool.size() - 1))].kind = Kind.TREASURE
-	if depth >= 1:
+	if rank() >= 1:
 		var shop := pool[rng.randi_range(0, pool.size() - 1)]
 		rooms[shop].kind = Kind.SHOP
 	if pool.size() >= 2:
@@ -383,23 +542,12 @@ func generate(floor_index: int, rng: RandomNumberGenerator, allow_event := true)
 				event_pool.append(index)
 		if not event_pool.is_empty():
 			rooms[event_pool[rng.randi_range(0, event_pool.size() - 1)]].kind = Kind.EVENT
-	rooms[0].cleared = depth > 0
-	# 每层 10 套房间变体，洗牌后依次分配，同一层内尽量不重复
-	var deck: Array[int] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-	for i in range(deck.size() - 1, 0, -1):
-		var j := rng.randi_range(0, i)
-		var tmp: int = deck[i]
-		deck[i] = deck[j]
-		deck[j] = tmp
-	for i in rooms.size():
-		rooms[i].variant = deck[i % deck.size()]
-	if theme == 0:
-		var layout_rng := RandomNumberGenerator.new()
-		for room in rooms:
-			layout_rng.seed = hash([rng.seed, depth, room.cell])
-			_place_bloodstone_obstacles(room, layout_rng)
-	_size_rooms()
-	enter(0)
+
+## 房间各部分的随机种子；固定房的写在数据里，每一局都长一个样
+func _room_seed(room: Room, salt: int) -> int:
+	if room.lair:
+		return hash([int(Data.theme_cavern(theme).lair.seed), salt])
+	return hash([map_seed, depth, room.cell, salt])
 
 ## 大房间的尺寸只由种子、层数和房间坐标决定，不动用战斗随机数
 func _size_rooms() -> void:
@@ -409,18 +557,26 @@ func _size_rooms() -> void:
 	for i in rooms.size():
 		var room := rooms[i]
 		var rng := RandomNumberGenerator.new()
-		rng.seed = hash([map_seed, depth, room.cell, 311])
+		rng.seed = _room_seed(room, 311)
 		room.size = CavernLayout.roll_size(rng, cavern.rooms[_room_role(room)], cavern.shapes[_plan_for(i).shape].grow)
+
+## 要给大块头腾地方的房间：Boss 房，和有守关怪的门房间
+func _is_den(room: Room) -> bool:
+	return room.kind == Kind.BOSS or not room.guard.is_empty()
 
 ## 外形像发牌一样分给各房间，一层里用完一轮才会重复；Boss 房先挑，只要够它施展的
 func _plan_for(room_index: int) -> CavernLayout.Plan:
+	if rooms[room_index].lair:
+		if _plans.is_empty():
+			_plans[room_index] = CavernLayout.make_plan("round", _room_seed(rooms[room_index], 619))
+		return _plans[room_index]
 	if _plans.is_empty():
 		var shapes: Dictionary = Data.theme_cavern(theme).shapes
 		var rng := RandomNumberGenerator.new()
 		rng.seed = hash([map_seed, depth, 613])
 		var deck: Array[String] = []
 		var order := range(rooms.size())
-		order.sort_custom(func(a: int, b: int) -> bool: return rooms[a].kind == Kind.BOSS and rooms[b].kind != Kind.BOSS or (rooms[a].kind == Kind.BOSS) == (rooms[b].kind == Kind.BOSS) and a < b)
+		order.sort_custom(func(a: int, b: int) -> bool: return _is_den(rooms[a]) and not _is_den(rooms[b]) or _is_den(rooms[a]) == _is_den(rooms[b]) and a < b)
 		for i: int in order:
 			if deck.is_empty():
 				deck.assign(CavernLayout.SHAPES)
@@ -430,14 +586,17 @@ func _plan_for(room_index: int) -> CavernLayout.Plan:
 					deck[k] = deck[j]
 					deck[j] = swap
 			var pick := 0
-			while rooms[i].kind == Kind.BOSS and pick < deck.size() - 1 and not shapes[deck[pick]].get("boss", false):
+			while _is_den(rooms[i]) and pick < deck.size() - 1 and not (shapes[deck[pick]].get("boss", false) and (rooms[i].guard.is_empty() or shapes[deck[pick]].get("guard", true))):
 				pick += 1
 			_plans[i] = CavernLayout.make_plan(deck.pop_at(pick), hash([map_seed, depth, rooms[i].cell, 619]))
 	return _plans[room_index]
 
 func _room_role(room: Room) -> String:
+	if room.lair:
+		return "lair"
+	if _is_den(room):
+		return "boss"
 	match room.kind:
-		Kind.BOSS: return "boss"
 		Kind.TREASURE, Kind.SHOP, Kind.REST: return "small"
 	return "fight"                       # 奇遇房可能变回战斗房，格局按战斗房算
 
@@ -453,10 +612,12 @@ func _layout_for(room_index: int) -> CavernLayout.Layout:
 				doors[direction] = _door_cells(direction, room_index)
 		var spec: Dictionary = cavern.rooms[_room_role(room)].duplicate()
 		var use: String = {Kind.BOSS: "boss", Kind.TREASURE: "treasure", Kind.SHOP: "shop", Kind.REST: "rest", Kind.EVENT: "event"}.get(room.kind, "")
-		spec.center = cavern.center.get(use, [])
+		spec.center = cavern.center.get("boss" if _is_den(room) else use, [])
 		var plan := _plan_for(room_index)
 		spec.merge(cavern.shapes[plan.shape], true)
-		_layouts[room_index] = CavernLayout.build(plan, room.size, doors, spec, cavern.props, hash([map_seed, depth, room.cell, 733]))
+		if room.lair:
+			spec.merge(cavern.lair, true)
+		_layouts[room_index] = CavernLayout.build(plan, room.size, doors, spec, cavern.props, _room_seed(room, 733))
 	return _layouts[room_index]
 
 ## 房间中心（像素）；不给序号时为当前房间
@@ -466,25 +627,25 @@ func center(room_index := -1) -> Vector2:
 		return ORIGIN + cavern.heart * TILE_SIZE
 	return ORIGIN + Vector2(size if room_index < 0 else rooms[room_index].size) * TILE_SIZE * 0.5
 
+## 固定房里的定点（start 进房的位置、exit 出口），数据里写的是离房间中心几格
+func lair_point(key: String) -> Vector2:
+	var at: Array = Data.theme_cavern(theme).lair[key]
+	return center() + Vector2(float(at[0]), float(at[1])) * TILE_SIZE
+
 func start_position() -> Vector2:
+	if rooms[index].lair:
+		return lair_point("start")
 	return center() + START - CENTER
 
 func bounds() -> Rect2:
 	return Rect2(ORIGIN, Vector2(size) * TILE_SIZE)
 
 func _roll_themes(_rng: RandomNumberGenerator) -> void:
-	# 区域地图采用固定顺序，不再随机洗牌；若玩家从主界面指定了起始区域，则从该区域起按固定顺序推进
+	# 一局只打选中的这一个副本，打完最后一层就结算回小镇；没指定就是蛛巢
 	theme_order.clear()
-	var start_pos := 0
-	if forced_start_theme >= 0:
-		var found := CANONICAL_THEMES.find(forced_start_theme)
-		if found >= 0:
-			start_pos = found
-	for step in CANONICAL_THEMES.size():
-		var t_idx: int = CANONICAL_THEMES[(start_pos + step) % CANONICAL_THEMES.size()]
-		var repeat := BLOODSTONE_FLOORS if t_idx == BLOODSTONE_THEME else 1
-		for _i in repeat:
-			theme_order.append(t_idx)
+	var picked := forced_start_theme if forced_start_theme in CANONICAL_THEMES else INTRO_THEME
+	for _i in Data.theme_floors(picked):
+		theme_order.append(picked)
 
 func theme_at(floor_index: int) -> int:
 	if theme_order.is_empty():
@@ -603,14 +764,14 @@ func _ensure_eggs(room: Room) -> void:
 	if not room.eggs_rolled:
 		room.eggs_rolled = true
 		var dice := RandomNumberGenerator.new()
-		dice.seed = hash([map_seed, depth, room.cell, 517])
-		var total := _egg_count(dice)
-		# 大卵从四个固定位里挑，占 2×2 格；剩下的当小卵撒在空地上
+		dice.seed = _room_seed(room, 517)
+		var total := int(Data.theme_cavern(theme).lair.eggs) if room.lair else _egg_count(dice)
+		# 大卵从固定位里挑（旧房间占 2×2 格，大房间靠岩壁占 2×1 格）；剩下的当小卵撒开
 		var spots: Array[Rect2i] = []
 		if layout != null:
 			spots.assign(layout.egg_spots)
 			var extra: Array = Data.theme_cavern(theme).egg_extra
-			total += dice.randi_range(int(extra[0]), int(extra[1]))
+			total += 0 if room.lair else dice.randi_range(int(extra[0]), int(extra[1]))
 		else:
 			spots.assign(Data.theme_blockers(1))
 		for i in range(spots.size() - 1, 0, -1):
@@ -633,6 +794,18 @@ func _ensure_eggs(room: Room) -> void:
 		var wanted: int = total - big_count
 		var guard := 0
 		var smalls := 0
+		if layout != null:                         # 大房间的小卵只长在岩壁根，离巢近的位置先用
+			for nook in layout.egg_nooks:
+				var at := ORIGIN + nook * TILE_SIZE
+				if smalls >= wanted or _near_door(at) or at.distance_to(center()) < 84.0 or at.distance_to(start_position()) < 84.0:
+					continue
+				var small := Egg.new()
+				small.pos = at
+				small.side = dice.randf_range(58.0, 104.0)
+				small.radius = small.side * 0.30
+				room.eggs.append(small)
+				smalls += 1
+			wanted = smalls
 		while smalls < wanted and guard < 400:
 			guard += 1
 			var side := dice.randf_range(58.0, 104.0)
@@ -643,8 +816,6 @@ func _ensure_eggs(room: Room) -> void:
 			if pos.distance_to(center()) < 84.0 or pos.distance_to(start_position()) < 84.0:
 				continue
 			if tile_at(cell_at(pos)) != Tile.FLOOR:
-				continue
-			if layout != null and (blocks_circle(pos, radius + 8.0) or _near_door(pos)):
 				continue
 			var free := true
 			for area: Rect2 in blocked:

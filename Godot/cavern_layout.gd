@@ -4,9 +4,10 @@ extends RefCounted
 ## 参数在 data/dungeon.json 的 cavern 段。
 
 const SHAPES := ["hall", "cavern", "cross", "hourglass", "bend", "ring", "twin", "gallery"]
+## 另有 round：正圆的大厅，只给主题末层那间固定的首领房用，不参与发牌
 const DIRECTIONS := [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
 const TRIES := 24
-const VERSION := 2                               ## 生成规则改了、同一种子会得到别的房间时加一，旧存档据此重算地形
+const VERSION := 3                               ## 生成规则改了、同一种子会得到别的房间时加一，旧存档据此重算地形
 
 ## 一间房的外形：进房之前就由种子定好，尺寸和门的位置都要看它
 class Plan:
@@ -15,14 +16,26 @@ class Plan:
 	var lift := 1.0
 	var curve := PackedFloat32Array()            ## 长廊中线：每半格一个 y（格，相对房间中心）
 
+## 一格贴着岩壁的地面。side 为岩壁在哪一边（北边优先，镜头只看得见朝南的岩面）
+class Rim:
+	var cell := Vector2i.ZERO
+	var side := Vector2i.ZERO
+	var rise := 0                                ## 往北连着几格岩石，越多岩面越高；四周都是地面的孤岛岩石很矮，记 1
+
+const GROUND_FUNGI := ["mushroom", "mushroom2"]     ## 带柄的蘑菇：只从地里长；岩壁上的是 mush_wall
+const FUNGI_GAP := 0.8                             ## 它们离岩石至少几格，再近看着就像贴在墙上
+
+
 class Layout:
 	var size := Vector2i.ZERO
 	var shape := ""
 	var heart := Vector2.ZERO                    ## 房间的中心点（格）：宝箱、货摊、休整点在这里。环形的正中是岩石，要挪开
 	var floor_mask := PackedByteArray()          ## 1 = 洞窟地面（含门），0 = 岩石
 	var floor_cells := 0
-	var obstacles: Array[Dictionary] = []        ## 挡路的摆件：{kind, area}
-	var egg_spots: Array[Rect2i] = []            ## 大卵可用的 2×2 位置
+	var obstacles: Array[Dictionary] = []        ## 挡路的摆件：{kind, area}，靠着岩壁的另有 side（岩壁在哪一边）
+	var egg_spots: Array[Rect2i] = []            ## 大卵可用的 2×1 位置，背靠北边的岩壁
+	var egg_nooks: Array[Vector2] = []           ## 小卵可用的位置（格），紧贴岩壁，离巢近的排前面
+	var nests: Array[Vector2] = []               ## 母蛛的巢（格）：卵、茧、尸骨都聚在这几处岩壁下
 	var decor: Array[Dictionary] = []            ## 不挡路的摆件：{kind, pos（格）, flip, scale}
 	var slabs: Array[Vector3] = []               ## 残留的神殿石板：格坐标圆心和半径
 	var gardens: Array[Vector3] = []             ## 苔藓花圃：格坐标圆心和半径，长满矮草和菌菇
@@ -88,6 +101,8 @@ static func _field(plan: Plan, half: Vector2, q: Vector2, fat: float) -> float:
 	var a := p.abs()
 	var all := clampf(fat, 0.86, 1.04)            # 没有过道的外形，整体收放
 	match plan.shape:
+		"round":
+			return q.length() / minf(half.x, half.y) / all
 		"cavern":
 			return pow(pow(a.x, 2.2) + pow(a.y, 2.2), 1.0 / 2.2) / all
 		"cross":
@@ -236,10 +251,11 @@ static func _carve(plan: Plan, size: Vector2i, doors: Dictionary, mounds: int, f
 	noise.seed = rng.randi()
 	noise.frequency = 0.16
 	var half := _half(size)
+	var rough := 0.06 if plan.shape == "round" else 0.30      # 岩壁凹凸多大；圆厅太毛就看不出圆
 	var mask := layout.floor_mask
 	for y in range(2, size.y - 2):
 		for x in range(2, size.x - 2):
-			if _field(plan, half, Vector2(x + 0.5, y + 0.5) - Vector2(size) * 0.5, fat) + noise.get_noise_2d(x, y) * 0.30 < 1.0:
+			if _field(plan, half, Vector2(x + 0.5, y + 0.5) - Vector2(size) * 0.5, fat) + noise.get_noise_2d(x, y) * rough < 1.0:
 				mask[y * size.x + x] = 1
 	# 必须留空的地方：房间中心（宝箱、货摊、休整点）和每扇门通往地面的过道
 	var keep := {}
@@ -338,22 +354,50 @@ static func _furnish(layout: Layout, plan: Plan, doors: Dictionary, spec: Dictio
 			if layout.open(cell):
 				layout.obstacles.append({"kind": "brazier", "area": Rect2i(cell, Vector2i.ONE)})
 				used[cell] = true
+	for item: Array in spec.get("set", []):          # 固定房里写死位置的大件：[种类, 左上角 x, y（离房间中心几格）, 宽, 高, 脚边散哪一组]
+		var area := Rect2i(middle + Vector2i(int(item[1]), int(item[2])), Vector2i(int(item[3]), int(item[4])))
+		var ob := {"kind": str(item[0]), "area": area}
+		if item.size() > 5:
+			ob.foot = str(item[5])
+		layout.obstacles.append(ob)
+		for y in range(area.position.y, area.end.y):
+			for x in range(area.position.x, area.end.x):
+				used[Vector2i(x, y)] = true
 	var per := float(layout.floor_cells)
 	var clear := Vector2(float(spec.clear[0]), float(spec.clear[1]))
 	var gap := int(spec.get("gap", 2))
-	# 大卵的位置和石柱、石笋、裹尸茧：彼此和墙之间至少留 2 格，最大的怪也过得去
-	for i in roundi(per / float(spec.cells_per_egg_spot)):
-		var area := _find_spot(layout, Vector2i(2, 2), used, lanes, clear, gap, rng)
-		if area.size.x > 0:
-			layout.egg_spots.append(area)
+	# 先定巢：两三处够高的岩壁。卵和茧都靠着岩壁、往巢边聚，背后是岩石，只需前面留出通路
+	var rims := _find_rims(layout)
+	_place_nests(layout, rims, doors, rng.randi_range(int(spec.nests[0]), int(spec.nests[1])), rng)
+	var by_nest := _ranked(rims, layout.nests, 1.0, rng)
+	for rim: Rim in by_nest:
+		if layout.egg_spots.size() >= roundi(per / float(spec.cells_per_egg_spot)):
+			break
+		if rim.side == Vector2i.UP and rim.rise >= 3 and _claim_rim(layout, rim, 2, used, lanes, clear, gap):
+			layout.egg_spots.append(Rect2i(rim.cell, Vector2i(2, 1)))
 	var solids: Dictionary = props.solid
+	if spec.has("solids"):                         # 只从这几种里抽
+		solids = {}
+		for kind: String in spec.solids:
+			solids[kind] = props.solid[kind]
 	var seen := {}
 	for i in roundi(per / float(spec.cells_per_solid)):
 		var kind := _pick(solids, rng, seen)
+		if solids[kind].has("by"):                 # 茧靠巢，菌菇和晶体从别处的岩壁根长出来
+			for rim: Rim in (by_nest if solids[kind].by == "nest" else _ranked(rims, layout.nests, -1.0, rng)):
+				if _claim_rim(layout, rim, 1, used, lanes, clear, gap):
+					layout.obstacles.append({"kind": kind, "area": Rect2i(rim.cell, Vector2i.ONE), "side": rim.side})
+					break
+			continue
 		var foot: Array = solids[kind].size
 		var area := _find_spot(layout, Vector2i(int(foot[0]), int(foot[1])), used, lanes, clear, gap, rng)
 		if area.size.x > 0:
 			layout.obstacles.append({"kind": kind, "area": area})
+	for rim: Rim in by_nest:
+		if layout.egg_nooks.size() >= int(spec.egg_nooks):
+			break
+		if _claim_rim(layout, rim, 1, used, lanes, clear, gap):
+			layout.egg_nooks.append(against(rim.cell, rim.side, 0.3))
 	for i in rng.randi_range(int(spec.pools[0]), int(spec.pools[1])):
 		var cell := _random_floor(layout, rng)
 		var wide := rng.randf_range(1.4, 2.7)
@@ -366,7 +410,9 @@ static func _furnish(layout: Layout, plan: Plan, doors: Dictionary, spec: Dictio
 		var gate: Array = doors[direction]
 		var inside := (Vector2(gate[0]) + Vector2(gate[1])) * 0.5 + Vector2(0.5, 0.5) - Vector2(direction) * 1.0
 		layout.slabs.append(Vector3(inside.x, inside.y, 3.2))
-	for i in 2:
+	for slab: Array in spec.get("slabs", []):       # 固定房的石板写死在数据里：[x, y, 半径]
+		layout.slabs.append(Vector3(layout.heart.x + float(slab[0]), layout.heart.y + float(slab[1]), float(slab[2])))
+	for i in (0 if spec.has("slabs") else 2):
 		var cell := _random_floor(layout, rng)
 		layout.slabs.append(Vector3(cell.x, cell.y, rng.randf_range(1.8, 3.0)))
 	for i in rng.randi_range(int(spec.gardens[0]), int(spec.gardens[1])):
@@ -376,7 +422,7 @@ static func _furnish(layout: Layout, plan: Plan, doors: Dictionary, spec: Dictio
 			layout.gardens.append(Vector3(cell.x + 0.5, cell.y + 0.5, wide))
 	for pool in layout.pools:                      # 水边总是绿的
 		layout.gardens.append(Vector3(pool.x, pool.y, pool.z + 1.3))
-	_decorate(layout, spec, props, used, lanes, clear, rng)
+	_decorate(layout, spec, props, rims, used, lanes, clear, rng)
 
 
 static func _find_spot(layout: Layout, foot: Vector2i, used: Dictionary, lanes: Dictionary, clear: Vector2,
@@ -404,66 +450,172 @@ static func _find_spot(layout: Layout, foot: Vector2i, used: Dictionary, lanes: 
 	return Rect2i()
 
 
-static func _decorate(layout: Layout, spec: Dictionary, props: Dictionary, used: Dictionary, lanes: Dictionary,
+## 贴着岩壁的地面格。南边的岩壁背对镜头，靠着它的东西看不见，不算
+static func _find_rims(layout: Layout) -> Array[Rim]:
+	var size := layout.size
+	var solid := PackedByteArray()
+	solid.resize(layout.floor_mask.size())
+	for k in solid.size():
+		solid[k] = 1 - layout.floor_mask[k]
+	var outer := _connected(solid, size, Vector2i.ZERO)
+	var rims: Array[Rim] = []
+	for y in range(1, size.y - 1):
+		for x in range(1, size.x - 1):
+			var cell := Vector2i(x, y)
+			if not layout.open(cell):
+				continue
+			var rim := Rim.new()
+			rim.cell = cell
+			for side: Vector2i in [Vector2i.UP, Vector2i.LEFT, Vector2i.RIGHT]:
+				if rim.side == Vector2i.ZERO and not layout.open(cell + side):
+					rim.side = side
+			if rim.side == Vector2i.ZERO:
+				continue
+			if rim.side == Vector2i.UP:
+				rim.rise = 1
+				if outer[(y - 1) * size.x + x] == 1:
+					while rim.rise < 5 and not layout.open(cell + Vector2i.UP * (rim.rise + 1)):
+						rim.rise += 1
+			rims.append(rim)
+	return rims
+
+
+## 贴着岩壁的点（格）：离岩壁 off 格
+static func against(cell: Vector2i, side: Vector2i, off: float) -> Vector2:
+	return Vector2(cell) + Vector2(0.5, 0.5) + Vector2(side) * (0.5 - off)
+
+
+static func _place_nests(layout: Layout, rims: Array[Rim], doors: Dictionary, count: int, rng: RandomNumberGenerator) -> void:
+	for high: int in [4, 2]:                      # 先找够高的岩壁，没有再将就矮的
+		for rim: Rim in _ranked(rims, [], 0.0, rng):
+			if layout.nests.size() >= count:
+				return
+			var at := against(rim.cell, rim.side, 0.5)
+			var fits := rim.side == Vector2i.UP and rim.rise >= high and at.distance_to(layout.heart) > 5.0
+			for nest in layout.nests:
+				fits = fits and nest.distance_to(at) > 10.0
+			for direction: Vector2i in doors:
+				fits = fits and Vector2(doors[direction][0]).distance_to(at) > 5.5
+			if fits:
+				layout.nests.append(at)
+
+
+## 脚下是空地，而且离四周的岩石都有 FUNGI_GAP 格
+static func _off_rock(layout: Layout, at: Vector2) -> bool:
+	for y in range(floori(at.y - FUNGI_GAP), floori(at.y + FUNGI_GAP) + 1):
+		for x in range(floori(at.x - FUNGI_GAP), floori(at.x + FUNGI_GAP) + 1):
+			var cell := Vector2(x, y)
+			if not layout.open(Vector2i(cell)) and at.distance_to(at.clamp(cell, cell + Vector2.ONE)) < FUNGI_GAP:
+				return false
+	return true
+
+
+static func _nest_gap(layout_nests: Array[Vector2], at: Vector2) -> float:
+	var near := 99.0
+	for nest in layout_nests:
+		near = minf(near, nest.distance_to(at))
+	return near
+
+
+## 打乱岩壁；pull 为 1 时离巢近的排前面，为 -1 时巢附近的排最后
+static func _ranked(rims: Array[Rim], nests: Array[Vector2], pull: float, rng: RandomNumberGenerator) -> Array:
+	var rows := []
+	for i in rims.size():
+		var near := _nest_gap(nests, Vector2(rims[i].cell) + Vector2(0.5, 0.5))
+		var score := rng.randf()
+		if pull > 0.0:
+			score = near + score * 5.0
+		elif pull < 0.0 and near < 5.0:
+			score += 1.0
+		rows.append([score, i])
+	rows.sort()
+	return rows.map(func(row: Array) -> Rim: return rims[row[1]])
+
+
+## 靠着岩壁占 wide 格宽、1 格深：正前方空出 gap 格，左右不紧挨别的大件。占成返回 true
+static func _claim_rim(layout: Layout, rim: Rim, wide: int, used: Dictionary, lanes: Dictionary, clear: Vector2, gap: int) -> bool:
+	var out := -rim.side
+	var across := Vector2i(absi(rim.side.y), absi(rim.side.x))
+	if ((Vector2(rim.cell) + Vector2(0.5, 0.5) - layout.heart) / clear).length() < 1.0:
+		return false
+	for i in range(-1, wide + 1):
+		for deep in gap + 1:
+			var cell := rim.cell + across * i + out * deep
+			if used.has(cell):
+				return false
+			if deep == 0 and (i < 0 or i >= wide):
+				continue
+			if not layout.open(cell) or (deep == 0 and (lanes.has(cell) or layout.open(cell + rim.side))):
+				return false
+	for i in wide:
+		used[rim.cell + across * i] = true
+	return true
+
+
+static func _decorate(layout: Layout, spec: Dictionary, props: Dictionary, rims: Array[Rim], used: Dictionary, lanes: Dictionary,
 		clear: Vector2, rng: RandomNumberGenerator) -> void:
 	var middle := layout.heart
 	var taken: Array[Vector2] = []
 	var seen := {}
-	# 蛛丝铺在卵和茧的脚下，尸骨散在旁边：这里是母蛛存粮的地方
+	# 蛛丝铺在卵和茧的脚下：这里是母蛛存粮的地方
 	for spot in layout.egg_spots:
-		_add(layout, taken, "web_floor", Vector2(spot.position) + Vector2(1.0, 1.1), rng, 0.0)
+		_add(layout, taken, "web_floor", Vector2(spot.position) + Vector2(1.0, 0.9), rng, 0.0)
 	for ob in layout.obstacles.duplicate():
-		if ob.kind in ["cocoon", "column"]:
-			var at := Vector2(ob.area.position) + Vector2(ob.area.size) * 0.5
-			_add(layout, taken, "web_floor", at + Vector2(0, 0.3), rng, 0.0)
-			if ob.kind == "cocoon":
-				_scatter_near(layout, taken, "bones", at, used, rng)
-	# 每件大东西脚边散几样小的，成组才像有人来过、有东西住着
-	var foot: Dictionary = props.foot
+		if ob.kind == "cocoon":
+			_add(layout, taken, "web_floor", against(ob.area.position, ob.side, 0.8), rng, 0.0)
+	_dress_nests(layout, props.nest, rims, used, lanes, taken, seen, rng)
+	# 每件大东西脚边散几样相称的：祭坛石像边是烛火陶罐，岩石边是碎石菌菇，笼子肋骨边是尸骨
 	for ob in layout.obstacles.duplicate():
-		if ob.kind == "brazier":
+		var group: String = ob.get("foot", props.solid.get(ob.kind, {}).get("foot", ""))
+		if group.is_empty():
 			continue
+		var foot: Dictionary = props.foot[group]
 		var area := Rect2(ob.area)
 		for i in rng.randi_range(2, 4):
 			var side := Vector2.from_angle(rng.randf_range(-0.3, PI + 0.3))
-			var at := area.get_center() + side * (area.size * 0.5 + Vector2(0.45, 0.25))
+			var at := area.get_center() + side * (area.size * 0.5 + Vector2(0.3, 0.15))
+			var kind := _pick(foot, rng, seen)
+			if kind in GROUND_FUNGI:                   # 从地里长的，别贴在石柱上
+				at += side * Vector2(0.55, 0.55)
+				if not _off_rock(layout, at):
+					continue
 			if layout.open(Vector2i(at)) and not used.has(Vector2i(at)):
-				_add(layout, taken, _pick(foot, rng, seen), at, rng, 0.55)
-	# 花圃：密密一片矮草、蕨和菌菇
+				_add(layout, taken, kind, at, rng, 0.55)
+	# 花圃：密密一片矮草和蕨
 	var garden: Dictionary = props.garden
 	for g in layout.gardens:
 		for i in roundi(g.z * g.z * float(spec.garden_density)):
 			var at := Vector2(g.x, g.y) + Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf()) * g.z * 0.92
 			if layout.open(Vector2i(at)) and not used.has(Vector2i(at)):
 				_add(layout, taken, _pick(garden, rng, {}), at, rng, 0.42)
-	# 靠墙：蛛网挂在墙角和北墙上，蕨、碎石、树根、蘑菇贴着墙根
-	var edge: Dictionary = props.edge
-	var hang: Dictionary = props.wall
-	for y in range(1, layout.size.y - 1):
-		for x in range(1, layout.size.x - 1):
-			var cell := Vector2i(x, y)
-			if not layout.open(cell) or used.has(cell):
-				continue
-			var north := not layout.open(cell + Vector2i.UP)
-			var west := not layout.open(cell + Vector2i.LEFT)
-			var east := not layout.open(cell + Vector2i.RIGHT)
-			var south := not layout.open(cell + Vector2i.DOWN)
-			if not (north or west or east or south):
-				continue
-			var at := Vector2(cell) + Vector2(0.5, 0.5)
-			var tall := north                       # 挂网要有够高的岩壁；中间的矮岩丘不挂
-			for i in range(2, 5):
-				tall = tall and not layout.open(cell + Vector2i.UP * i)
-			if tall and (west or east) and rng.randf() < float(spec.corner_webs):
-				_add(layout, taken, "web_corner", Vector2(cell) + Vector2(0.0 if west else 1.0, 0.0), rng, 1.6, east and not west)
-			elif tall and not lanes.has(cell) and rng.randf() < float(spec.wall_webs):
-				_add(layout, taken, _pick(hang, rng, seen), Vector2(at.x, cell.y), rng, 2.6)
-			if lanes.has(cell):
-				continue
-			if rng.randf() < float(spec.edge_density):
-				var push := Vector2(float(west) - float(east), float(north) - float(south)) * -0.22
-				_add(layout, taken, _pick(edge, rng, seen), at + push, rng, 0.9)
-	# 空地：每隔一段放一件矮的，不挡路，免得大房间中间发空
+	# 岩壁：菌菇一片一片地长（damp 高的地方），巢附近只有蛛丝；其余是碎石、石笋、树根、蕨
+	var damp := FastNoiseLite.new()
+	damp.seed = rng.randi()
+	damp.frequency = 0.11
+	for rim: Rim in rims:
+		var cell := rim.cell
+		if used.has(cell):
+			continue
+		var at := against(cell, rim.side, 0.14)
+		var near := _nest_gap(layout.nests, at)
+		var wet := damp.get_noise_2d(cell.x, cell.y) > float(spec.damp) and near > 4.0
+		var west := not layout.open(cell + Vector2i.LEFT)
+		var east := not layout.open(cell + Vector2i.RIGHT)
+		if rim.rise >= 4 and (west or east) and rng.randf() < float(spec.corner_webs):
+			_add(layout, taken, "web_corner", Vector2(cell) + Vector2(0.0 if west else 1.0, 0.0), rng, 1.6, east and not west)
+		elif rim.rise >= 3 and not lanes.has(cell):
+			if wet and rng.randf() < 0.6:
+				_add(layout, taken, "mush_wall", Vector2(at.x, cell.y), rng, 1.1)
+			elif rim.rise >= 4 and rng.randf() < float(spec.wall_webs):
+				_add(layout, taken, _pick(props.wall, rng, seen), Vector2(at.x, cell.y), rng, 2.6)
+		if not lanes.has(cell) and rng.randf() < float(spec.edge_density):
+			var kind := _pick(props.damp if wet else props.edge, rng, seen)
+			if kind in GROUND_FUNGI:                   # 离开岩壁，长在前面的泥地上
+				at = against(cell, rim.side, rng.randf_range(0.95, 1.5))
+				if not _off_rock(layout, at) or used.has(Vector2i(at)) or lanes.has(Vector2i(at)):
+					continue
+			_add(layout, taken, kind, at, rng, 0.8)
+	# 空地：只有碎石、矮草和零星碎骨，不挡路，免得大房间中间发空
 	var ground: Dictionary = props.ground
 	for i in roundi(layout.floor_cells / float(spec.cells_per_ground)):
 		var cell := _random_floor(layout, rng)
@@ -471,11 +623,6 @@ static func _decorate(layout: Layout, spec: Dictionary, props: Dictionary, used:
 		if used.has(cell) or ((at - middle) / (clear * 0.75)).length() < 1.0:
 			continue
 		_add(layout, taken, _pick(ground, rng, seen), at, rng, 1.8)
-	for pool in layout.pools:
-		for i in 2:
-			var at := Vector2(pool.x, pool.y) + Vector2.from_angle(rng.randf_range(PI, TAU)) * (pool.z + 0.3)
-			if layout.open(Vector2i(at)) and not used.has(Vector2i(at)):
-				_add(layout, taken, "mushroom", at, rng, 1.0)
 	# 房间用途
 	for item: Array in spec.get("center", []):
 		var at := middle + Vector2(float(item[1]), float(item[2]))
@@ -483,28 +630,43 @@ static func _decorate(layout: Layout, spec: Dictionary, props: Dictionary, used:
 			layout.decor.append({"kind": str(item[0]), "pos": at, "flip": float(item[1]) > 0.0, "scale": 1.0})
 
 
-static func _scatter_near(layout: Layout, taken: Array[Vector2], kind: String, at: Vector2, used: Dictionary,
-		rng: RandomNumberGenerator) -> void:
-	for attempt in 6:
-		var p := at + Vector2.from_angle(rng.randf_range(0.0, PI)) * rng.randf_range(1.2, 1.9)
-		if layout.open(Vector2i(p)) and not used.has(Vector2i(p)):
-			_add(layout, taken, kind, p, rng, 0.8)
-			return
+## 巢：岩壁上挂着卵和蛛丝，旁边吊着茧，脚下是蜕壳、卵膜和吃剩的骨头
+static func _dress_nests(layout: Layout, table: Dictionary, rims: Array[Rim], used: Dictionary, lanes: Dictionary,
+		taken: Array[Vector2], seen: Dictionary, rng: RandomNumberGenerator) -> void:
+	for nest in layout.nests:
+		var hung := 0
+		for rim: Rim in _ranked(rims, [nest], 1.0, rng):
+			var off := (Vector2(rim.cell) + Vector2(0.5, 0.5)).distance_to(nest)
+			if off > 4.5 or rim.side != Vector2i.UP or rim.rise < 3 or lanes.has(rim.cell):
+				continue
+			var kind: String = ["eggs_wall", "web_sheet", "eggs_wall", "cocoon_hang", "eggs_wall", "cocoon_hang"][hung % 6]
+			if _add(layout, taken, kind, Vector2(rim.cell) + Vector2(0.5, 0.0), rng, 1.3):
+				hung += 1
+		for i in 9:
+			var at := nest + Vector2(rng.randf_range(-4.0, 4.0), absf(rng.randfn(0.0, 1.1)) - 0.2)
+			if layout.open(Vector2i(at)) and not used.has(Vector2i(at)) and not lanes.has(Vector2i(at)):
+				var kind := _pick(table, rng, seen)
+				if kind == "eggs":                     # 卵只堆在墙根，不撒在空地上
+					if layout.open(Vector2i(at) + Vector2i.UP):
+						continue
+					at.y = floorf(at.y) + 0.15
+				_add(layout, taken, kind, at, rng, 1.0)
 
 
+## gap 格内已有别的东西就不摆，返回摆没摆成
 static func _add(layout: Layout, taken: Array[Vector2], kind: String, at: Vector2, rng: RandomNumberGenerator,
-		gap: float, flip: Variant = null) -> void:
+		gap: float, flip: Variant = null) -> bool:
+	for pool in layout.pools:
+		if at.distance_to(Vector2(pool.x, pool.y)) < pool.z + 0.5:
+			return false
 	if gap > 0.0:
 		for other in taken:
 			if other.distance_to(at) < gap:
-				return
+				return false
 		taken.append(at)
-	if kind != "mushroom" and kind.begins_with("web") == false or kind == "web_floor":
-		for pool in layout.pools:
-			if at.distance_to(Vector2(pool.x, pool.y)) < pool.z + 0.5:
-				return
 	layout.decor.append({"kind": kind, "pos": at, "flip": rng.randf() < 0.5 if flip == null else bool(flip),
 		"scale": rng.randf_range(0.85, 1.15)})
+	return true
 
 
 static func _random_floor(layout: Layout, rng: RandomNumberGenerator) -> Vector2i:

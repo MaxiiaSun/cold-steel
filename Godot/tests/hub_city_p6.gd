@@ -39,6 +39,27 @@ func _check(ok: bool, what: String) -> void:
 		print("FAIL ", what)
 
 
+## 跳到这个副本的末层，斩杀首领，站到门上：应当直接结算，不接别的副本
+func _beat_dungeon() -> void:
+	var run: Run = main.run
+	run.meta.persist = false
+	run._start_floor(run.dungeon.floor_count() - 1)
+	var room: int = run.dungeon.rooms.find_custom(func(r) -> bool: return r.kind == run.Dungeon.Kind.BOSS)
+	run._enter_room(room, run.dungeon.center(room))
+	var boss = run.enemies[0]
+	run.damage_enemy(boss, 100000.0, Vector2.ZERO, false)
+	run.player.hp = run.player.max_hp
+	run.player.pos = boss.pos
+	for i in 60:
+		if run.mode == Run.Mode.BRANCH:
+			await _key(KEY_J)
+		if run.mode == Run.Mode.WIN:
+			break
+		await _frames(1)
+	_check(run.mode == Run.Mode.WIN and run.dungeon.theme == 0, "beating the boss must finish the run (mode %d)" % run.mode)
+	await _shot("p6_win")
+
+
 func _shot(name: String) -> void:
 	if out.is_empty() or DisplayServer.get_name() == "headless":
 		return
@@ -204,10 +225,15 @@ func _run() -> void:
 		city.place_player(forge2.pos.x, forge2.pos.y)
 		await _frames(3)
 		var forge_depart: Vector3 = city.player.position
-		main._on_hub_start_run()
-		await _frames(3)
+		main._on_city_panel(3)
+		await _frames(30)
+		await _key(KEY_S)
+		await _shot("p6_dungeons")
+		await _key(KEY_F)
+		await _frames(4)
 		_check(main.city == null and main.run.mode == Run.Mode.PLAY, "forge start enters run")
-		main.run.mode = Run.Mode.WIN
+		_check(main.run.dungeon.theme == 0 and main.run.dungeon.floor_count() == 3, "F must start the selected dungeon (theme %d)" % main.run.dungeon.theme)
+		await _beat_dungeon()
 		await _key(KEY_R)
 		await _frames(4)
 		city = main.city

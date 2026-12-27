@@ -24,6 +24,7 @@ static var _enemies_by_id: Dictionary = {}
 static var _enemy_scaling: Dictionary = {}
 static var _spawn_pool: Array[int] = []
 static var _boss_variants: Array[Dictionary] = []
+static var _spider_boss := {}
 
 static var _themes: Array[Dictionary] = []
 static var _themes_by_id: Dictionary = {}
@@ -209,15 +210,20 @@ static func has_ailment(id: String) -> bool:
 
 
 ## 这个主题自己的刷怪表 [{enemy, weight, max, cost}]；空的用公共的 spawn_pool
-static func theme_spawns(index: int) -> Array:
-	_ensure_loaded()
-	return _themes[index]["spawns"] if index >= 0 and index < _themes.size() else []
+static func theme_spawns(index: int, depth := 0) -> Array:
+	return theme_floor_rule(index, depth).get("spawns", [])
 
 
 ## 每间房的刷怪名额 (最少, 最多)；没写的主题是零
-static func theme_spawn_budget(index: int) -> Vector2:
+static func theme_spawn_budget(index: int, depth := 0) -> Vector2:
+	return theme_floor_rule(index, depth).get("spawn_budget", Vector2.ZERO)
+
+
+## 主题某一层的规则：几间房、怎么连、名额和刷怪表；没写的主题是空的，层数超出的用最后一条
+static func theme_floor_rule(index: int, depth: int) -> Dictionary:
 	_ensure_loaded()
-	return _themes[index]["spawn_budget"] if index >= 0 and index < _themes.size() else Vector2.ZERO
+	var rules: Array = _themes[index]["floor_rules"] if index >= 0 and index < _themes.size() else []
+	return rules[clampi(depth, 0, rules.size() - 1)] if not rules.is_empty() else {}
 
 
 static func boss_variants() -> Array[Dictionary]:
@@ -238,6 +244,18 @@ static func theme_count() -> int:
 static func theme_name(index: int) -> String:
 	_ensure_loaded()
 	return _themes[index]["name"]
+
+
+## 这个副本的内容档位：越大，第 1 层就能出越靠后的怪，见 Dungeon.rank()
+static func theme_tier(index: int) -> int:
+	_ensure_loaded()
+	return _themes[index]["tier"]
+
+
+## 这个主题连着几层
+static func theme_floors(index: int) -> int:
+	_ensure_loaded()
+	return _themes[index]["floors"]
 
 
 static func theme_boss_name(index: int) -> String:
@@ -701,7 +719,41 @@ static func _check_spiders() -> void:
 				_errors.append("%s references unknown ailment '%s'" % [at, id])
 
 
+## 葬刀蛛的打法；招式时间表另在 spider_boss.json
+static func spider_boss() -> Dictionary:
+	if _spider_boss.is_empty():
+		_spider_boss = _read_json("spider_boss.json")
+	return _spider_boss
+
+
+static func _make_reaper(id: String, raw: Dictionary) -> Dictionary:
+	var out := {"scale": 3.4, "hurt_radius": 44.0, "depth": 0.46, "near": 100.0, "rage_at": 0.5, "rage_pace": 1.0, "rage_cooldown": 1.0, "ailment": "", "heavy_stab": 1.0,
+		"sidestep": 100.0, "leap_short": 60.0, "leap_most": 400.0, "warn": "#ffffff", "hot": "#ff0000", "sounds": {}}
+	out.merge(raw, true)
+	out.warn = Color(str(out.warn))
+	out.hot = Color(str(out.hot))
+	out.attacks = []
+	if out.scale <= 0.0 or out.depth <= 0.0:
+		_errors.append("Enemy '%s' reaper needs a positive scale and depth" % id)
+	if out.ailment != "" and not _ailments.has(out.ailment):
+		_errors.append("Enemy '%s' references unknown ailment '%s'" % [id, out.ailment])
+	for source: Dictionary in raw.get("attacks", []):
+		var attack := {"act": "", "range": [0.0, 0.0], "weight": 1.0, "cooldown": 1.0, "rest": 0.0, "damage": 1.0, "rage": false}
+		attack.merge(source, true)
+		var needs: Array = {"thrust_sweep": ["thrust_sweep_L", "thrust_sweep_R"], "grab_thrust": ["grab_thrust", "grab_hit", "grab_miss"]}.get(attack.act, [attack.act])
+		for act: String in needs:
+			if not spider_boss().get("moves", {}).has(act):
+				_errors.append("Enemy '%s' has unknown reaper move '%s'" % [id, act])
+		if attack.range.size() != 2 or attack.range[1] <= attack.range[0]:
+			_errors.append("Enemy '%s' attack '%s' needs a range [near, far]" % [id, attack.act])
+		out.attacks.append(attack)
+	if out.attacks.is_empty():
+		_errors.append("Enemy '%s' uses ai 'reaper' but has no reaper attacks" % id)
+	return out
+
+
 static func _load_enemies() -> void:
+	_spider_boss = {}
 	_enemies.clear()
 	_enemies_by_id.clear()
 	_spawn_pool.clear()
@@ -745,6 +797,7 @@ static func _load_enemies() -> void:
 			"draft": bool(raw.get("draft", false)),
 			"death_time": float(raw.get("death_time", 0.45)),
 			"weapons": raw.get("weapons", []),
+			"elite": bool(raw.get("elite", false)),                   # 屏幕下方显示大血条
 			"spawn_cost": float(raw.get("spawn_cost", 1.0)),          # 占房间几个刷怪名额
 		}
 		if entry["spawn_cost"] <= 0.0:
@@ -754,6 +807,8 @@ static func _load_enemies() -> void:
 				entry["spider"] = _make_spider(raw["spider"])
 			else:
 				_errors.append("Enemy '%s' uses ai 'spider' but has no spider block" % id)
+		if entry["ai"] == "reaper":
+			entry["reaper"] = _make_reaper(id, raw.get("reaper", {}))
 		if not _materials_by_id.has(entry["hit_material"]):
 			_errors.append("Enemy '%s' references unknown hit_material '%s'" % [id, entry["hit_material"]])
 		if raw.has("front"):
@@ -837,20 +892,30 @@ static func _check_cavern(id: String, raw: Dictionary) -> Dictionary:
 		return {}
 	var look := _read_json("cavern.json")
 	_cavern_look = look
-	for role: String in ["fight", "small", "boss"]:
+	var lair: Dictionary = raw.get("lair", {})
+	for role: String in ["fight", "small", "boss"] + (["lair"] if not lair.is_empty() else []):
 		var spec: Dictionary = raw.get("rooms", {}).get(role, {})
-		for key: String in ["width", "height", "floor", "clear", "mounds", "pools"]:
+		for key: String in ["width", "height", "floor", "clear", "mounds", "pools", "nests"]:
 			if (spec.get(key, []) as Array).size() != 2:
 				_errors.append("Cavern '%s' room '%s' needs a [min, max] %s" % [id, role, key])
 	for shape: String in preload("res://cavern_layout.gd").SHAPES:
 		if (raw.get("shapes", {}).get(shape, {}).get("grow", []) as Array).size() != 2:
 			_errors.append("Cavern '%s' shape '%s' needs grow [width, height]" % [id, shape])
-	var kinds: Array = ["brazier", "web_corner", "web_floor", "banner", "seal", "eggs_b"]
-	for group: String in ["solid", "edge", "wall", "ground"]:
-		var table: Dictionary = raw.get("props", {}).get(group, {})
+	var kinds: Array = ["brazier", "web_corner", "web_floor", "banner", "seal", "eggs", "eggs_wall", "mush_wall", "web_sheet", "cocoon_hang"]
+	var props: Dictionary = raw.get("props", {})
+	for group: String in ["solid", "nest", "damp", "edge", "wall", "garden", "ground"]:
+		var table: Dictionary = props.get(group, {})
 		if table.is_empty():
 			_errors.append("Cavern '%s' has no '%s' props" % [id, group])
 		kinds.append_array(table.keys())
+	for table: Dictionary in props.get("foot", {}).values():
+		kinds.append_array(table.keys())
+	for kind: String in props.get("solid", {}):
+		var solid: Dictionary = props.solid[kind]
+		if solid.has("foot") and not props.get("foot", {}).has(solid.foot):
+			_errors.append("Cavern '%s' solid '%s' uses unknown foot group '%s'" % [id, kind, solid.foot])
+		if solid.has("by") and not solid.by in ["nest", "rock"]:
+			_errors.append("Cavern '%s' solid '%s' must grow by nest or rock" % [id, kind])
 	for kind: String in raw.get("fixtures", {}):
 		var fixture = raw.fixtures[kind]
 		if not fixture is Dictionary:
@@ -861,14 +926,33 @@ static func _check_cavern(id: String, raw: Dictionary) -> Dictionary:
 	for list: Array in raw.get("center", {}).values():
 		for item: Array in list:
 			kinds.append(str(item[0]))
+	for item: Array in lair.get("set", []):
+		if item.size() < 5:
+			_errors.append("Cavern '%s' lair set needs [kind, x, y, width, height]: %s" % [id, item])
+		elif item.size() > 5 and not props.get("foot", {}).has(item[5]):
+			_errors.append("Cavern '%s' lair '%s' uses unknown foot group '%s'" % [id, item[0], item[5]])
+		kinds.append(str(item[0]))
+	for item: Array in lair.get("center", []):
+		kinds.append(str(item[0]))
+	if not lair.is_empty():
+		for key: String in ["start", "exit"]:
+			if (lair.get(key, []) as Array).size() != 2:
+				_errors.append("Cavern '%s' lair needs %s [x, y]" % [id, key])
+		if not raw.shapes.has("round") or not lair.has("seed") or not lair.has("eggs"):
+			_errors.append("Cavern '%s' lair needs a round shape, a seed and eggs" % id)
 	for kind: String in kinds:
 		var prop: Dictionary = look.get("props", {}).get(kind, {})
 		if prop.is_empty():
 			_errors.append("Cavern prop '%s' is missing from cavern.json" % kind)
-		elif prop.has("model") == prop.has("tex"):
-			_errors.append("Cavern prop '%s' needs either a model or a tex" % kind)
+		elif prop.has("stand_in"):
+			if (prop.get("half", []) as Array).size() != 3:
+				_errors.append("Cavern prop '%s' stand-in needs half [x, height, z]" % kind)
+		elif int(prop.has("model")) + int(prop.has("tex")) + int(prop.has("grow")) != 1:
+			_errors.append("Cavern prop '%s' needs either a model, a tex or a grow" % kind)
+		elif prop.has("grow") and (prop.get("patch", []) as Array).size() != 5:
+			_errors.append("Cavern prop '%s' needs patch [count, half width, height, lowest, highest]" % kind)
 		else:
-			for tex: String in prop.get("tex", []):
+			for tex: String in prop.get("tex", []) + ([prop.grow] if prop.has("grow") else []):
 				if not ResourceLoader.exists("res://cavern/flora/%s.png" % tex):
 					_errors.append("Cavern prop '%s' texture '%s' not found" % [kind, tex])
 	return raw
@@ -881,6 +965,43 @@ static func _check_spawn_budget(id: String, raw: Array) -> Vector2:
 		_errors.append("Theme '%s' spawn_budget must be [least, most]" % id)
 		return Vector2.ZERO
 	return Vector2(raw[0], raw[1])
+
+
+static func _check_floor_rules(id: String, raw: Array) -> Array:
+	var out := []
+	for rule: Dictionary in raw:
+		var rooms: Array = rule.get("rooms", [])
+		var grid: Array = rule.get("grid", [])
+		var loops: Array = rule.get("loops", [0, 0])
+		var specials: Dictionary = rule.get("specials", {})
+		var kept := 0                                # 各种特殊房，不占 rooms 的名额
+		for key: String in specials:
+			kept += int(specials[key])
+			if not key in ["treasure", "shop", "rest", "event"]:
+				_errors.append("Theme '%s' floor_rules has unknown special room '%s'" % [id, key])
+		if rooms.size() != 2 or grid.size() != 2 or loops.size() != 2 or int(rooms[0]) < 3 or int(rooms[1]) < int(rooms[0]) \
+				or int(grid[0]) * int(grid[1]) <= int(rooms[1]) + kept or int(loops[1]) < int(loops[0]):
+			_errors.append("Theme '%s' floor_rules need rooms [least, most] of at least 3, a grid larger than that plus the specials, and loops [least, most]: %s" % [id, rule])
+			continue
+		out.append({
+			"rooms": Vector2i(int(rooms[0]), int(rooms[1])),
+			"grid": Vector2i(int(grid[0]), int(grid[1])),
+			"loops": Vector2i(int(loops[0]), int(loops[1])),
+			"reach": clampf(float(rule.get("reach", 0.5)), 0.0, 0.8),
+			"branch": clampf(float(rule.get("branch", 0.3)), 0.0, 1.0),
+			"specials": specials,
+			"spawn_budget": _check_spawn_budget(id, rule.get("spawn_budget", [])),
+			"spawns": _check_spawns(id, rule.get("spawns", [])),
+			"guard": _check_guard(id, str(rule.get("guard", ""))),
+		})
+	return out
+
+
+static func _check_guard(id: String, enemy: String) -> String:
+	if enemy.is_empty() or (_enemies_by_id.has(enemy) and not _enemies[_enemies_by_id[enemy]]["draft"]):
+		return enemy
+	_errors.append("Theme '%s' floor_rules guard needs a known enemy: '%s'" % [id, enemy])
+	return ""
 
 
 static func _check_spawns(id: String, raw: Array) -> Array:
@@ -927,11 +1048,12 @@ static func _load_dungeon() -> void:
 			"id": id,
 			"name": str(raw.get("name", id)),
 			"boss_name": str(raw.get("boss_name", "")),
+			"floors": maxi(1, int(raw.get("floors", 1))),
+			"tier": maxi(0, int(raw.get("tier", 0))),
 			"wall_material": wall_material,
 			"egg_material": egg_material,
 			"blockers_rect": blockers,
-			"spawns": _check_spawns(id, raw.get("spawns", [])),
-			"spawn_budget": _check_spawn_budget(id, raw.get("spawn_budget", [])),
+			"floor_rules": _check_floor_rules(id, raw.get("floor_rules", [])),
 			"cavern": _check_cavern(id, raw.get("cavern", {})),
 		})
 

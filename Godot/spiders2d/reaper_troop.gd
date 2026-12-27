@@ -1,0 +1,447 @@
+class_name ReaperTroop
+extends Node2D
+## 葬刀蛛的画面：八个朝向各一副 Spine 骨架，画进离屏画布，再由 battlefield 按前后顺序贴出来。只读 run 的状态，不改玩法。
+## 和蜘蛛小怪同一套真像素：画布 1 点就是成品 1 点（游戏里 2 个单位），部件已锁色板、描好墨边，取最近点、不混色，贴的时候对齐屏幕像素。
+## 骨架要靠官方 spine-godot 扩展（Godot/bin/，不进仓库，装法见 docs/spine-runtime.md）。没装时 ready_for() 返回 false，battlefield 画回普通多边形。
+
+const VIEWS := ["E", "SE", "S", "SW", "W", "NW", "N", "NE"]      # charge_angle 从 0 起每 45° 一个
+const DIR := "res://spiders2d/reaper/"
+const SPAN := Rect2(-104.0, -92.0, 208.0, 138.0)       # 画布盖住脚下周围多大一块（骨架单位）
+const DOT := 2.0                                       # 一个像素多少游戏单位，和主角、小怪一致
+const RATE := 24.0                                     # 每秒摆几次姿势。逐帧微调会让像素边闪，像素动画本来就是一格一格的
+const RATE_WALK := 16.0
+const RATE_IDLE := 10.0
+const TILT := 0.4067                                   # 地面前后压扁多少，和骨架的镜头俯角（24 度）一致
+const LIMBS := 8                                       # shade.json 每帧的点：六条步足、两条镰臂各 4 个关节，肚子、头，再是每把兵器 2 个
+const MIX := 0.10                                      # 换动作时的过渡
+const SETTLE := 0.22                                   # 收招回到待机、走路，过渡放长一点
+const TURN := 0.06                                     # 转身一格（45°）停多久；出招时快一些，赶在出手前转到位
+const TURN_FAST := 0.04
+const SPRING := 190.0                                  # 身子的惯性：弹簧的劲和阻尼，与骨架里腹部那根一致
+const DAMP := 13.0
+const LEAN := 0.07                                     # 最多歪多少（弧度）
+const SQUASH := 0.08                                   # 最多压扁多少
+## 肚子上五个质点的骨头 → [角频率, 吃进多少冲击]。招式里的变形已经烘焙在动画里，这里只算挨打和走停
+const BELLY := {"belly_tail": [14.0, 1.0], "belly_top": [21.0, 0.8], "belly_low": [17.0, 0.7], "belly_L": [19.0, 0.8], "belly_R": [19.0, 0.8]}
+const BELLY_DAMP := 0.16                               # 阻尼比，越小晃得越久
+const BELLY_MOST := 40.0                               # 最多偏多少（图像像素，12 个是骨架 1 单位）
+const BELLY_HIT := 620.0                               # 挨一刀推多快
+const MANUAL := 2                                      # SpineConstant.UpdateMode_Manual
+const FADE := 0.7                                      # 尸体最后这么久淡出
+
+static var _bones := {}                                # 朝向 → SpineSkeletonDataResource，全场共用
+static var _shades := {}                               # 动作 → 每 1/24 秒的三维关节，投影子用
+static var _loader: Thread
+var field: Node2D
+var sound := CombatSound.new()
+var _shows := {}                                       # 敌人 → Show
+var _room := -1
+var _clock := -1.0
+var _serial := 0
+
+
+class Show:
+	var canvas := SubViewport.new()                    # 骨架画进来，每个点非实心即空
+	var ground := SubViewport.new()                    # 影子另画一张：要垫在所有角色脚下
+	var shade := Shade.new()
+	var anchor := Vector2.ZERO                         # 脚下中心在画布的哪个点
+	var beat := -1                                     # 上次摆姿势是第几拍，和那时起过了多久、走了多远
+	var held := 0.0
+	var drift := Vector2.ZERO
+	var posed_at := 0.0
+	var sprites := {}
+	var view := ""
+	var act := ""
+	var time := 0.0
+	var pos := Vector2.ZERO
+	var pace := 0.0
+	var age := 0.0                                     # 上一帧播到第几秒，用来看哪些事件刚过
+	var facing := -1                                   # 画面上朝第几个方向，一格一格追 charge_angle
+	var turn := 0.0                                    # 还要多久才能转下一格
+	var from_act := ""                                 # 正从哪个动作过渡过来；中途换朝向时照着接上
+	var from_time := 0.0
+	var mix := 0.0
+	var mix_age := 0.0
+	var speed := 0.0                                   # 上一帧左右走多快
+	var hurt := 0.0
+	var lean := Vector2.ZERO                           # x 左右歪多少，y 压扁多少
+	var lean_speed := Vector2.ZERO
+	var belly := {}                                    # 质点骨头 → [偏移, 速度]，y 朝上
+
+
+## 照主光投在地上的影子：把三维关节沿光的方向落到地面再连起来，和小怪的影子同一个算法、同样深浅
+class Shade extends Node2D:
+	var points := PackedVector2Array()                 # 画布坐标
+	var rounds: Array[PackedVector2Array] = []
+	var dot := 1.0                                     # 骨架 1 单位合几个像素
+
+	func _draw() -> void:
+		for shape in rounds:
+			draw_colored_polygon(shape, Color.BLACK)
+		for i in LIMBS:
+			for k in 2:
+				draw_line(points[i * 4 + k], points[i * 4 + k + 1], Color.BLACK, dot * (1.9 if i < 6 else 2.8))
+			var root := points[i * 4 + 2]              # 末节是爪尖或镰刀，越来越细
+			var tip := points[i * 4 + 3]
+			var side := (tip - root).normalized().orthogonal() * dot * (0.8 if i < 6 else 1.5)
+			if root.distance_to(tip) > 2.0:
+				draw_colored_polygon([root - side, root + side, root.lerp(tip, 0.45) + side, tip, root.lerp(tip, 0.45) - side], Color.BLACK)
+		for i in range(LIMBS * 4 + 2, points.size(), 2):
+			draw_line(points[i], points[i + 1], Color.BLACK, dot * 1.2)
+
+
+func _ready() -> void:
+	add_child(sound)
+
+
+func _exit_tree() -> void:
+	if _loader != null and _loader.is_started():
+		_loader.wait_to_finish()
+		_loader = null
+
+
+static func supported() -> bool:
+	return ClassDB.class_exists("SpineSprite") and DisplayServer.get_name() != "headless"
+
+
+## 八副骨架约 0.7 秒才解析完，放到线程里，进房间不卡
+static func preload_bones() -> void:
+	if not supported() or not _bones.is_empty() or _loader != null:
+		return
+	_loader = Thread.new()
+	_loader.start(func() -> Dictionary:
+		var out := {}
+		var atlas: Resource = load(DIR + "spider_boss.atlas")
+		_shades = JSON.parse_string(FileAccess.get_file_as_string(DIR + "shade.json"))
+		for view: String in VIEWS:
+			var data: Object = ClassDB.instantiate("SpineSkeletonDataResource")
+			data.set("skeleton_file_res", load(DIR + view + ".spine-json"))
+			data.set("atlas_res", atlas)
+			data.set("default_mix", MIX)
+			if not data.call("is_skeleton_data_loaded"):
+				push_error("Spine skeleton %s failed to load" % view)
+				return {}
+			out[view] = data
+		return out)
+
+
+func showing() -> bool:
+	return not _shows.is_empty()
+
+
+func ready_for(enemy) -> bool:
+	return _shows.has(enemy)
+
+
+static func facing_of(enemy) -> int:
+	return posmod(roundi(enemy.charge_angle / (PI / 4.0)), 8)
+
+
+## 转身：从近的那边一格一格转过去，不直接跳到新朝向
+func _turn(enemy, show: Show, dt: float) -> void:
+	var goal := facing_of(enemy)
+	show.turn = maxf(show.turn - dt, 0.0)
+	if show.facing < 0 or enemy.act == "grab_hit":
+		show.facing = goal
+	elif show.facing != goal and show.turn <= 0.0:
+		show.facing = posmod(show.facing + (1 if posmod(goal - show.facing, 8) <= 4 else -1), 8)
+		show.turn = TURN if enemy.act == "" else TURN_FAST
+
+
+## 骨架摆好姿势、算出世界坐标之前插一手，把实时的晃动加到肚子上
+func _jiggle(sprite: Object, show: Show) -> void:
+	var skeleton: Object = sprite.call("get_skeleton")
+	for bone: String in show.belly:
+		var off: Vector2 = show.belly[bone][0]
+		off /= 1.0 + off.length() / BELLY_MOST
+		var pose: Object = skeleton.call("find_bone", bone).call("get_pose")
+		pose.call("set_x", pose.call("get_x") + off.x)
+		pose.call("set_y", pose.call("get_y") + off.y)
+
+
+## 起步、急停、挨打、落地时身子晃一下。以脚下为原点歪和压，脚不离地；只动画面，不动判定
+func _sway(enemy, show: Show, moved: Vector2, dt: float, landed: bool) -> void:
+	if dt <= 0.0:
+		return
+	var fine := ceili(dt * 240.0)                      # 一拍可能隔 0.1 秒，弹簧要切细了算
+	var speed := moved.x / dt
+	show.lean_speed.x -= clampf(speed - show.speed, -120.0, 120.0) * 0.012
+	var push := Vector2.ZERO
+	if show.act != "" and ReaperAi.time_of(show.act, "leap") < 0.0:       # 跃斩的惯性已经算在动画里
+		push.x = -clampf(speed - show.speed, -120.0, 120.0) * 1.6
+	show.speed = speed
+	if enemy.hurt > show.hurt + 0.05:
+		var way: Vector2 = field.run.player.pos.direction_to(enemy.pos)
+		push += Vector2(way.x, 0.45 - way.y * 0.5) * BELLY_HIT
+		show.lean_speed += Vector2(signf(enemy.pos.x - field.run.player.pos.x) * 0.9, -0.7)
+	show.hurt = enemy.hurt
+	if landed:
+		show.lean_speed.y -= 1.4
+	for bone: String in BELLY:
+		var state: Array = show.belly.get_or_add(bone, [Vector2.ZERO, Vector2.ZERO])
+		var w: float = BELLY[bone][0]
+		state[1] += push * BELLY[bone][1]
+		for i in fine:
+			state[1] += (state[0] * -w * w - state[1] * 2.0 * BELLY_DAMP * w) * dt / fine
+			state[0] += state[1] * dt / fine
+	for i in fine:
+		show.lean_speed += (show.lean * -SPRING - show.lean_speed * DAMP) * dt / fine
+		show.lean += show.lean_speed * dt / fine
+	show.lean = show.lean.clamp(Vector2(-LEAN, -SQUASH), Vector2(LEAN, SQUASH))
+
+
+func _process(_d: float) -> void:
+	var run = field.run
+	if not field.visible or run.dungeon.rooms.is_empty():
+		return
+	if _room != run.room_revision:                     # 这一层有它守关就先把骨架读好，走到门口不用等
+		_room = run.room_revision
+		if run.dungeon.rooms.any(func(room) -> bool: return room.guard == "spider_reaper"):
+			preload_bones()
+	var dt := clampf(run.time - _clock, 0.0, 0.1) if _clock >= 0.0 else 0.0   # 顿帧和暂停时画面跟着停
+	_clock = run.time
+	if _loader != null and not _loader.is_alive():
+		_bones = _loader.wait_to_finish()
+		_loader = null
+	var seen := {}
+	for enemy in run.enemies:
+		if enemy.ai == "reaper":
+			seen[enemy] = true
+			preload_bones()
+			if not _bones.is_empty():
+				if not _shows.has(enemy):
+					_shows[enemy] = _open(ReaperAi.spec_of(enemy), enemy)
+				_follow(enemy, _shows[enemy], dt)
+	for enemy in _shows.keys():
+		if not seen.has(enemy):
+			_shows[enemy].canvas.queue_free()
+			_shows[enemy].ground.queue_free()
+			_shows.erase(enemy)
+
+
+func _open(spec: Dictionary, enemy) -> Show:
+	var show := Show.new()
+	var dot: float = spec.scale / DOT
+	for view: SubViewport in [show.canvas, show.ground]:
+		view.size = Vector2i((SPAN.size * dot).ceil())
+		view.transparent_bg = true
+		view.disable_3d = true
+		view.render_target_update_mode = SubViewport.UPDATE_ONCE
+		add_child(view)
+	show.anchor = (-SPAN.position * dot).round()
+	show.shade.dot = dot
+	show.ground.add_child(show.shade)
+	var hard := ShaderMaterial.new()
+	hard.shader = preload("res://spiders2d/reaper_pixel.gdshader")
+	for view: String in VIEWS:
+		var sprite: Node2D = ClassDB.instantiate("SpineSprite")
+		sprite.set("skeleton_data_res", _bones[view])
+		sprite.set("update_mode", MANUAL)
+		sprite.set("normal_material", hard)
+		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		sprite.scale = Vector2.ONE * dot / float(DataRegistry.spider_boss().ppu)
+		sprite.position = show.anchor
+		sprite.visible = false
+		sprite.connect("before_world_transforms_change", _jiggle.bind(show))
+		show.canvas.add_child(sprite)
+		show.sprites[view] = sprite
+	show.pos = enemy.pos
+	return show
+
+
+## 这一刻的三维关节；换动作的过渡里和上一个动作的姿势掺着算
+func _joints(act: String, time: float) -> Array:
+	var frames: Array = _shades.moves[act]
+	return frames[clampi(roundi(time * float(_shades.fps)), 0, frames.size() - 1)]
+
+
+func _cast(show: Show, act: String, time: float) -> void:
+	var now := _joints(act, time)
+	var before := _joints(show.from_act, show.from_time) if show.from_act != "" and show.mix_age < show.mix else now
+	var part := clampf(show.mix_age / maxf(show.mix, 0.001), 0.0, 1.0)
+	var light := SpiderBaker.light()
+	var turn := show.facing * PI / 4.0
+	var on := func(at: Vector3) -> Vector2:
+		return (Vector2(at.x, at.y).rotated(turn) + light * at.z) * Vector2(1.0, TILT) * show.shade.dot + show.anchor
+	var points := PackedVector2Array()
+	var middles: Array[Vector3] = []
+	for i in range(0, now.size(), 3):
+		var at := Vector3(before[i], before[i + 1], before[i + 2]).lerp(Vector3(now[i], now[i + 1], now[i + 2]), part) * 0.1
+		at.z = maxf(at.z, 0.0)
+		points.append(on.call(at))
+		if i / 3 in [LIMBS * 4, LIMBS * 4 + 1]:
+			middles.append(at)
+	show.shade.points = points
+	show.shade.rounds.clear()
+	for i in 2:                                        # 肚子和头
+		var ring := PackedVector2Array()
+		for k in 20:
+			var off := Vector2.from_angle(TAU * k / 20.0) * ([Vector2(12.0, 9.4), Vector2(7.0, 5.6)][i] as Vector2)
+			ring.append(on.call(middles[i] + Vector3(off.x, off.y, 0.0)))
+		show.shade.rounds.append(ring)
+	show.shade.queue_redraw()
+
+
+## 现在该播哪个动作；出招和死亡按规则的秒数播，走路按实际走速播，脚才不打滑
+func _follow(enemy, show: Show, dt: float) -> void:
+	var spec := ReaperAi.spec_of(enemy)
+	var moves: Dictionary = DataRegistry.spider_boss().moves
+	var moved: Vector2 = enemy.pos - show.pos
+	if dt > 0.0:
+		show.pace = lerpf(show.pace, ReaperAi.to_ground(moved, spec).length() / dt, 1.0 - exp(-12.0 * dt))
+		show.pos = enemy.pos
+	var act: String = enemy.act
+	var time: float = enemy.act_age
+	if enemy.hp <= 0.0:
+		act = ReaperAi.act_for(enemy, "death")
+		time = minf(DataRegistry.enemy(enemy.type).death_time - enemy.death, moves[act].seconds - 0.001)
+	elif act == "":
+		act = ReaperAi.act_for(enemy, "walk" if show.pace > (8.0 if show.act.ends_with("walk") else 20.0) else "idle")
+		time = show.time if show.act == act else 0.0
+		time += dt * (clampf(show.pace / (moves[act].pace * spec.scale), 0.4, 2.0) if moves[act].has("pace") else 1.0)
+	_turn(enemy, show, dt)
+	if show.act != act:
+		_serial += 1
+	if act == enemy.act or enemy.hp <= 0.0:
+		_sing(enemy, spec, moves[act], show.age if show.act == act else -1.0, time)
+	show.mix_age += dt
+	show.held += dt
+	show.drift += moved
+	var rate := RATE
+	if enemy.act == "" and enemy.hp > 0.0 and enemy.hurt <= 0.0 and show.lean.length() < 0.01:
+		rate = RATE_WALK if act.ends_with("walk") else RATE_IDLE
+	var beat := floori(_clock * rate)
+	if show.act == act and show.view == VIEWS[show.facing] and beat == show.beat:
+		show.time = time
+		show.age = time
+		return
+	show.beat = beat
+	var view: String = VIEWS[show.facing]
+	var sprite: Node2D = show.sprites[view]
+	var state: Object = sprite.call("get_animation_state")
+	var fresh := show.view != view
+	var step := maxf(show.held, 0.0001)
+	if show.act != act:
+		show.posed_at = -1.0
+	if show.act != act:
+		show.from_act = show.act
+		show.from_time = show.time
+		show.mix_age = 0.0
+		show.mix = SETTLE if enemy.act == "" and enemy.hp > 0.0 else MIX
+		if act == "grab_hit":                          # 被钉的主角这一帧才出现，过渡会让他从脚下滑过来
+			show.mix = 0.0
+		show.age = -1.0
+	if fresh:                                          # 换朝向是换一副骨架：先摆回过渡前的姿势，再接着过渡
+		if show.sprites.has(show.view):
+			show.sprites[show.view].visible = false
+		sprite.visible = true
+		state.call("clear_tracks")
+		sprite.call("get_skeleton").call("set_to_setup_pose")
+		if show.from_act != "" and show.mix_age < show.mix:
+			state.call("set_animation", show.from_act, bool(moves[show.from_act].loop), 0).call("set_track_time", show.from_time)
+			sprite.call("update_skeleton", 0.0)
+	if fresh or show.act != act:
+		var entry: Object = state.call("set_animation", act, bool(moves[act].loop), 0)
+		entry.call("set_mix_duration", show.mix)
+		entry.call("set_mix_time", maxf(show.mix_age - step, 0.0))
+	var track: Object = state.call("get_track", 0)
+	track.call("set_track_time", maxf(time - step, 0.0))
+	sprite.call("update_skeleton", step)
+	var land := ReaperAi.time_of(act, "land")
+	_sway(enemy, show, show.drift, show.held, land > show.posed_at and land <= time and land >= 0.0)
+	var size: float = spec.scale / DOT / float(DataRegistry.spider_boss().ppu)
+	sprite.skew = show.lean.x
+	sprite.scale = Vector2(1.0 - show.lean.y * 0.5, 1.0 + show.lean.y) * size
+	_cast(show, act, time)
+	show.canvas.render_target_update_mode = SubViewport.UPDATE_ONCE
+	show.ground.render_target_update_mode = SubViewport.UPDATE_ONCE
+	show.held = 0.0
+	show.drift = Vector2.ZERO
+	show.posed_at = time
+	show.view = view
+	show.act = act
+	show.time = time
+	show.age = time
+
+
+## 招式事件对应的声音，配在 enemies.json 的 reaper.sounds
+func _sing(enemy, spec: Dictionary, move: Dictionary, before: float, now: float) -> void:
+	for e: Dictionary in move.events:
+		if e.t > before and e.t <= now and spec.sounds.has(e.name):
+			sound.follow("reaper_" + e.name, [enemy, _serial, e.t], 0.0, enemy.pos, true, spec.sounds[e.name])
+
+
+## 由 battlefield._draw 叫。对齐像素、提亮都和小怪一样；只是不跟着远近虚化：它是这一场的主角，要一直看得清
+func draw_enemy(on: CanvasItem, enemy) -> void:
+	var gain := float(field.cavern.look.enemy_boost) if field.cavern != null else 1.0
+	gain *= 1.0 + 0.5 * clampf(enemy.hurt / 0.22, 0.0, 1.0)
+	_stamp(on, enemy, _shows[enemy].canvas, Color(gain, gain, gain, _alpha(enemy)))
+
+
+## 影子，在任何角色之前画
+func draw_shades(on: CanvasItem) -> void:
+	for enemy in _shows:
+		var alpha := SpiderTroop.SHADE * _alpha(enemy)
+		_stamp(on, enemy, _shows[enemy].ground, Color(0.0, 0.0, 0.0, SpiderArt.pack_alpha(alpha, 0.6) if field.cavern != null and field.cavern.fplus else alpha))
+
+
+func _alpha(enemy) -> float:
+	return clampf(enemy.death / FADE, 0.0, 1.0) if enemy.hp <= 0.0 else 1.0
+
+
+func _stamp(on: CanvasItem, enemy, view: SubViewport, tint: Color) -> void:
+	var pad := Vector2.ONE * SpiderArt.SOFT_PAD if tint.a > 1.5 else Vector2.ZERO
+	var size := Vector2(view.size) + pad * 2.0
+	on.draw_set_transform_matrix(field.spiders.grid_at(enemy.pos))
+	on.draw_texture_rect_region(view.get_texture(), Rect2(-_shows[enemy].anchor - pad, size), Rect2(-pad, size), tint)
+
+
+## 地上的预警：形状就是判定范围，越填越满；判定打开的瞬间变红
+func draw_marks(on: Node2D) -> void:
+	for enemy in field.run.enemies:
+		if enemy.ai != "reaper" or enemy.hp <= 0.0 or enemy.act == "":
+			continue
+		var spec := ReaperAi.spec_of(enemy)
+		var mark := {}
+		var hot := 0.0
+		for e: Dictionary in ReaperAi.move_of(enemy.act).events:
+			if e.t > enemy.act_age:
+				if e.name == "hit_on" and not mark.is_empty():
+					hot = e.t
+				if e.name in ["hit_on", "hit_off"]:
+					break
+			elif e.name in ["telegraph", "hit_on"]:
+				mark = e
+			elif e.name == "hit_off":
+				mark = {}
+		if mark.is_empty():
+			continue
+		var landing: float = ReaperAi.time_of(enemy.act, "land")
+		var at: Vector2 = enemy.leap_to if landing >= 0.0 and enemy.act_age < landing else enemy.pos
+		on.plant(at)
+		var full := _outline(mark, enemy.charge_angle, spec, at, 1.0)
+		if mark.name == "hit_on":
+			on.draw_colored_polygon(full, Color(spec.hot, 0.30))
+		else:
+			var k := clampf((enemy.act_age - mark.t) / maxf(hot - mark.t, 0.01), 0.05, 1.0)
+			on.draw_colored_polygon(full, Color(spec.warn, 0.10))
+			on.draw_colored_polygon(_outline(mark, enemy.charge_angle, spec, at, k), Color(spec.warn, 0.16))
+		full.append(full[0])
+		on.draw_polyline(full, Color(spec.hot if mark.name == "hit_on" else spec.warn, 0.6), 1.5)
+
+
+func _outline(shape: Dictionary, angle: float, spec: Dictionary, at: Vector2, k: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var reach: float = shape.reach * k
+	if shape.shape == "line":
+		var half: float = shape.width * 0.5
+		out = [Vector2(0, -half), Vector2(reach, -half), Vector2(reach, half), Vector2(0, half)]
+	else:
+		var n := int(ceilf(shape.degrees / 7.5))
+		if shape.degrees < 359.0:
+			out.append(Vector2.ZERO)
+		for i in n + 1:
+			out.append(Vector2.from_angle(deg_to_rad(shape.facing + shape.degrees * (float(i) / n - 0.5))) * reach)
+	for i in out.size():
+		out[i] = at + ReaperAi.to_map(out[i].rotated(angle) * spec.scale, spec)
+	return out

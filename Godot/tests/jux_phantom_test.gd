@@ -29,7 +29,7 @@ func _step(run: Run, movement := Vector2.ZERO, aim_point := Vector2(600, 300), a
 func _make_run(seed_value: int) -> Run:
 	var run := Run.new()
 	run.meta.persist = false
-	run.start(seed_value)
+	run.start(seed_value, 0)
 	run._start_floor(1)
 	run.banner = ""
 	run.banner_time = 0.0

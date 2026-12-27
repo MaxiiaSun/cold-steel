@@ -1,0 +1,217 @@
+extends SceneTree
+## 葬刀蛛的规则测试，不需要 Spine 运行库。Godot --headless --path Godot --script res://tests/spider_reaper_test.gd
+
+const Run = preload("res://run.gd")
+const Data = preload("res://data_registry.gd")
+const DT := 1.0 / 60.0
+var failed := 0
+var checks := 0
+var hits: Array[float] = []
+
+
+func _initialize() -> void:
+	call_deferred("_go")
+
+
+func _check(ok: bool, text: String) -> void:
+	checks += 1
+	if not ok:
+		failed += 1
+		push_error(text)
+		print("失败 ", text)
+
+
+## 空房间里一只 Boss，主角在它的 (前, 右) 方向 at 像素处；octant 是朝哪个方向
+func _arena(at: Vector2, octant := 0, rage := false) -> Run:
+	var run := Run.new()
+	run.meta.persist = false
+	run.start(3, 1)
+	run.enemies.clear()
+	run.mode = Run.Mode.PLAY
+	var boss := run.spawn_enemy(Data.enemy_index("spider_reaper") as Run.EnemyType, run.dungeon.center())
+	boss.charge_angle = wrapf(octant * PI / 4.0, -PI, PI)
+	boss.raged = rage
+	boss.damage = 1.0
+	run.player.max_hp = 9.0
+	run.player.hp = 9.0
+	run.player.invulnerable = 0.0
+	run.player.pos = boss.pos + ReaperAi.to_map(at.rotated(boss.charge_angle), ReaperAi.spec_of(boss))
+	return run
+
+
+## 从房间中间往哪个方向走这么远还站得下、看得见
+func _open_way(length: float) -> int:
+	var run := _arena(Vector2.ZERO)
+	var from: Vector2 = run.enemies[0].pos
+	for octant in 8:
+		var at := from + ReaperAi.to_map(Vector2.from_angle(octant * PI / 4.0) * length, ReaperAi.spec_of(run.enemies[0]))
+		if not run.dungeon.blocks_circle(at, 26.0) and run.dungeon.sight(from, at, 26.0):
+			return octant
+	_check(false, "房间里没有 %.0f 像素的空地" % length)
+	return 0
+
+
+func _play(run: Run, act: String, watch: Callable = Callable()) -> void:
+	var boss: Run.Enemy = run.enemies[0]
+	var spec := ReaperAi.spec_of(boss)
+	for i in spec.attacks.size():
+		if act.contains(spec.attacks[i].act):
+			boss.attack = i
+	ReaperAi._enter(boss, act)
+	hits.clear()
+	var hp := run.player.hp
+	for i in 400:
+		var age := boss.act_age
+		run.player.invulnerable = maxf(0.0, run.player.invulnerable - DT)
+		run.update_enemies(DT)
+		if run.player.hp < hp - 0.001:
+			hits.append(age)
+			hp = run.player.hp
+		if watch.is_valid():
+			watch.call(boss)
+		if boss.phase == 0:
+			break
+
+
+func _go() -> void:
+	preload("res://tests/test_saves.gd").isolate("spider_reaper_test")
+	_check(Data.validate().is_empty(), "数据校验：%s" % str(Data.validate()))
+	var spec: Dictionary = Data.enemy_by_id("spider_reaper").reaper
+	var unit: float = spec.scale
+	# 横剪：前方 180 度都中，背后不中，八个方向一样
+	for octant in 8:
+		for degrees in [-80, -40, 0, 40, 80]:
+			var run := _arena(Vector2.from_angle(deg_to_rad(degrees)) * 36.0 * unit, octant)
+			_play(run, "scissor")
+			_check(hits.size() == 1, "横剪 朝向 %d 角度 %d 命中 %d 次" % [octant, degrees, hits.size()])
+		var behind := _arena(Vector2(-30.0 * unit, 0), octant)
+		_play(behind, "scissor")
+		_check(hits.is_empty(), "横剪 朝向 %d 打到了背后" % octant)
+	# 前刺横扫：右爪刺完向左扫，左爪相反；受击保护让一套最多中一下
+	for claw in [["R", -45], ["L", 45]]:
+		var side := _arena(Vector2.from_angle(deg_to_rad(claw[1])) * 36.0 * unit)
+		side.enemies[0].speed = 0.0
+		_play(side, "thrust_sweep_" + claw[0])
+		_check(hits.size() == 1, "前刺横扫 %s 自己那侧命中 %s" % [claw[0], str(hits)])
+		var front := _arena(Vector2(50.0 * unit, 0))
+		_play(front, "thrust_sweep_" + claw[0])
+		_check(hits.size() == 1 and hits[0] < ReaperAi.time_of("thrust_sweep_" + claw[0], "hit_off") + 0.02, "前刺 %s 正前方命中 %s" % [claw[0], str(hits)])
+	# 跃斩：落地才有伤害，落点在主角跟前
+	var far := _arena(Vector2(45.0 * unit, 0), _open_way(45.0 * unit))
+	var start: Vector2 = far.enemies[0].pos
+	_play(far, "leap_scissor")
+	_check(hits.size() == 1 and hits[0] > ReaperAi.time_of("leap_scissor", "land"), "跃斩命中 %s" % str(hits))
+	_check(far.enemies[0].pos.distance_to(start) > (45.0 * unit - spec.leap_short) * spec.depth * 0.9, "跃斩只跳了 %.0f 像素" % far.enemies[0].pos.distance_to(start))
+	var dodge := _arena(Vector2(85.0 * unit, 0))
+	_play(dodge, "leap_scissor", func(boss: Run.Enemy) -> void:
+		if boss.act_age > ReaperAi.time_of("leap_scissor", "leap"): dodge.player.pos = boss.leap_to - (boss.leap_to - boss.leap_from).normalized() * 40.0 * unit)
+	_check(hits.is_empty(), "跃斩：绕到落点背后还是挨了 %s" % str(hits))
+	# 滞空要短，但锁定落点之后仍留得出闪避的时间
+	for act: String in ["leap_scissor", "p2_leap_scissor"]:
+		var air := ReaperAi.time_of(act, "land") - ReaperAi.time_of(act, "leap")
+		var react := ReaperAi.time_of(act, "hit_on") - ReaperAi.time_of(act, "leap") + ReaperAi.LOCK
+		_check(air > 0.2 and air < 0.3 and react > 0.35, "%s 滞空 %.2f 秒，锁定后 %.2f 秒出刀" % [act, air, react])
+	# 二阶段：快 1.2 倍、带毒
+	for act: String in ["scissor", "thrust_sweep_R", "thrust_sweep_L", "leap_scissor"]:
+		var fast: float = ReaperAi.move_of(act).seconds / ReaperAi.move_of("p2_" + act).seconds
+		_check(absf(fast - 1.2) < 0.01, "%s 二阶段快了 %.3f 倍" % [act, fast])
+	var venom := _arena(Vector2(36.0 * unit, 0), 0, true)
+	_play(venom, "p2_scissor")
+	_check(venom.player.ailments.has("poisoned"), "二阶段横剪没有挂毒")
+	var plain := _arena(Vector2(36.0 * unit, 0))
+	_play(plain, "scissor")
+	_check(not plain.player.ailments.has("poisoned"), "一阶段横剪不该挂毒")
+	# 投技：钉住、三连、甩开；躲过就卡住
+	var grab := _arena(Vector2(50.0 * unit, 0), 0, true)
+	var seen := {}
+	_play(grab, "grab_thrust", func(boss: Run.Enemy) -> void:
+		seen[boss.act] = true
+		if grab.player.held: seen.held = true)
+	_check(hits.size() == 4 and seen.has("held") and not seen.has("grab_miss"), "投技命中 %d 下（钉住 1 + 三连）" % hits.size())
+	_check(not grab.player.held, "投技放完主角还被钉着")
+	_check(is_equal_approx(9.0 - grab.player.hp, 0.25 * 5.0), "投技总伤害 %.2f" % (9.0 - grab.player.hp))
+	var miss := _arena(Vector2(50.0 * unit, 0), 0, true)
+	var missed := {}
+	_play(miss, "grab_thrust", func(boss: Run.Enemy) -> void:
+		missed[boss.act] = true
+		miss.player.invulnerable = 0.5)
+	_check(hits.is_empty() and missed.has("grab_miss"), "闪避无敌时不该被钉住")
+	var slain := _arena(Vector2(50.0 * unit, 0), 0, true)
+	_play(slain, "grab_thrust", func(boss: Run.Enemy) -> void:
+		if boss.act == "grab_hit" and boss.act_age > 0.5: boss.hp = 0.0)
+	_check(not slain.player.held, "Boss 死了主角还被钉着")
+	# 主角紧贴着墙站，Boss 的身子比这条缝宽，照样要出手
+	var cornered := _arena(Vector2(30.0 * unit, 0), _open_way(30.0 * unit))
+	var wall := cornered.dungeon.move_circle(cornered.player.pos, 13.0, Vector2(0, 600))
+	cornered.player.pos = wall
+	var struck := false
+	for i in 60 * 12:
+		cornered.player.hp = 9.0
+		cornered.player.held = false
+		cornered.player.pos = wall
+		cornered.update_enemies(DT)
+		struck = struck or cornered.enemies[0].act != ""
+	_check(struck, "主角贴墙站着，Boss 12 秒没出手")
+	# 自己打一分钟：每招都出过，半血转阶段，不出房间
+	var acts := {}
+	var fight := _arena(Vector2(40.0 * unit, 0), _open_way(40.0 * unit))
+	var boss: Run.Enemy = fight.enemies[0]
+	for i in 60 * 90:
+		if i == 60 * 30:
+			boss.hp = boss.max_hp * 0.45
+		fight.player.hp = 9.0
+		var away := boss.pos.direction_to(fight.player.pos)
+		if not fight.player.held:
+			fight.player.invulnerable = maxf(0.0, fight.player.invulnerable - DT)
+			fight.player.pos = fight.dungeon.move_circle(fight.player.pos, 13.0, (away.orthogonal() + away * (1.0 if i % 600 < 300 else -0.6)) * 2.2)
+		fight.update_enemies(DT)
+		acts[boss.act] = true
+		if not fight.dungeon.bounds().grow(2.0).has_point(boss.pos):
+			_check(false, "Boss 出了房间 %s" % boss.pos)
+			break
+	for act: String in ["scissor", "leap_scissor", "phase2_enter", "p2_scissor", "p2_leap_scissor", "grab_thrust"]:
+		_check(acts.has(act), "90 秒里没出过 %s：%s" % [act, str(acts.keys())])
+	_check(acts.has("thrust_sweep_L") or acts.has("thrust_sweep_R"), "90 秒里没出过前刺横扫")
+	# 存读档：打到一半的招式从走位重来
+	boss.act = "grab_hit"
+	boss.phase = 1
+	var back := Run.Enemy.from_save_dict(boss.to_save_dict())
+	_check(back.act == "" and back.phase == 0 and back.raged, "读档后状态不对")
+	_guards_first_floor()
+	print("葬刀蛛规则：%d 项，失败 %d" % [checks, failed])
+	quit(1 if failed else 0)
+
+
+## 正常流程里它守在蛛巢第 1 层的下层之门：那间只有它，打死才开门；第 2、3 层没有
+func _guards_first_floor() -> void:
+	for seed_value in 6:
+		var run := Run.new()
+		run.meta.persist = false
+		run.start(200 + seed_value, 1)
+		var maze := run.dungeon
+		_check(range(maze.rooms.size()).filter(func(i: int) -> bool: return not maze.rooms[i].guard.is_empty()) == [maze.gate], "守关的只能是门那间")
+		var side: Vector2i = maze.rooms[maze.rooms[maze.gate].links[0]].cell - maze.rooms[maze.gate].cell
+		run._enter_room(maze.gate, maze.center(maze.gate))
+		run.player.pos = maze.door_bounds(side).get_center() - Vector2(side) * 70.0
+		run.enemies.clear()                            # 从门口走进来再刷一次，位置才是真的
+		maze.rooms[maze.gate].spawned = false
+		run._enter_room(maze.gate, run.player.pos)
+		_check(run.enemies.size() == 1 and run.enemies[0].id == "spider_reaper", "门那间应当只有葬刀蛛")
+		var boss: Run.Enemy = run.enemies[0]
+		_check(boss.display_name == "葬刀蛛" and not maze.blocks_circle(boss.pos, boss.radius) and boss.pos.distance_to(run.player.pos) > 300.0, "葬刀蛛站的地方不对 %s" % boss.pos)
+		var acted := false
+		for i in 60 * 20:                              # 主角站在门口不动，它得走得过来
+			run.player.hp = 3.0
+			run.tick(DT, Vector2.ZERO, boss.pos, false, false, false, false, false, 0)
+			acted = acted or boss.act.contains("scissor") or boss.act.contains("thrust")
+		_check(acted, "种子 %d：主角站在门口，葬刀蛛 20 秒没打过来" % (200 + seed_value))
+		_check(not maze.door_open and not run._floor_has_gate(), "葬刀蛛还活着，门就开了")
+		var back := Run.Dungeon.new()
+		_check(back.from_save_dict(JSON.parse_string(JSON.stringify(maze.to_save_dict()))) and back.rooms[back.gate].guard == "spider_reaper" and back.tiles == maze.tiles, "存读档后守关房变了")
+		run.damage_enemy(boss, 99999.0, Vector2.RIGHT, false)
+		run.player.hp = 3.0
+		run.tick(DT, Vector2.ZERO, boss.pos, false, false, false, false, false, 0)
+		_check(run._floor_has_gate(), "葬刀蛛死了，下层之门没开")
+		for depth in [1, 2]:
+			run.dungeon.generate(depth, run.rng, true)
+			_check(run.dungeon.rooms.all(func(r) -> bool: return r.guard.is_empty()), "第 %d 层不该有葬刀蛛" % (depth + 1))

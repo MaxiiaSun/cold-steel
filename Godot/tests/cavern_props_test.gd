@@ -27,7 +27,7 @@ func _test() -> void:
 			_check(Data.cavern_look().props.has(kind), "Fixture '%s' needs a look" % kind)
 			_check(not spec.has("material") or Data.has_material(spec.material), "Fixture '%s' uses unknown material" % kind)
 	var seen := {}
-	for seed_value in range(1, 13):
+	for seed_value in range(1, 25):
 		var run := Run.new()
 		run.meta.persist = false
 		run.start(seed_value)

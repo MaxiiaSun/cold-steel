@@ -1,5 +1,5 @@
 extends SceneTree
-## 真实流程：小镇 → 第 1 层大房间 → 打空 → 走过门 → 第 2 层单屏房 → 回小镇。需要窗口。
+## 真实流程：小镇 → 第 1 层大房间 → 打空 → 走过门 → 换单屏房副本 → 回小镇。需要窗口。
 ## Godot --path Godot --resolution 1600x1000 --script res://tests/cavern_flow_test.gd -- <输出目录> [--touch]
 
 const Main = preload("res://Main.tscn")
@@ -86,6 +86,7 @@ func _go() -> void:
 	await _shot("3_combat")
 	for enemy in run.enemies.duplicate():
 		run.damage_enemy(enemy, 99999.0, Vector2.RIGHT, false)
+		enemy.hp = 0.0                           # 岩甲蛛正面会格挡，直接清掉
 	await _until(func() -> bool: return run.dungeon.door_open, 240, "Doors did not open")
 	await _wait(60)
 	var way := Vector2i.ZERO
@@ -111,9 +112,9 @@ func _go() -> void:
 	await _shot("5_next_room")
 
 	run.mode = Run.Mode.PLAY
-	run.next_floor()
+	run.start(9, 0)                              # 换一个单屏房的副本
 	await _wait(40)
-	_check(game.battlefield.cavern == null and run.dungeon.layout == null, "Floor 2 must stay a classic room")
+	_check(game.battlefield.cavern == null and run.dungeon.layout == null, "Bloodstone must stay a classic room")
 	_check(game.battlefield.position.length() < 20.0 and game.battlefield.background.visible, "Classic room is offset or hidden")
 	await _shot("6_floor2")
 

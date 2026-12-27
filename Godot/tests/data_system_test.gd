@@ -71,7 +71,7 @@ func _test() -> void:
 		and is_equal_approx(float(Data.treasure_by_id("invisibility_smoke").stealth_duration), 5.0)
 		and is_equal_approx(float(Data.treasure_by_id("invisibility_smoke").cooldown), 10.0),
 		"Treasure 隐身烟雾 config values mismatch")
-	_check(Data.enemies().size() == 14, "Expected 14 enemies in enemies.json")
+	_check(Data.enemies().size() == 15, "Expected 15 enemies in enemies.json")
 	_check(Data.moves().size() == 3, "Expected 3 moves in moves.json")
 	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")
 	_check(Data.materials().size() == 13, "Expected 13 materials in materials.json")
@@ -100,7 +100,7 @@ func _test() -> void:
 	_check(Data.enemy_index("skeleton") == Run.EnemyType.SKELETON, "skeleton index mismatch")
 	_test_soldier()
 	_check(Data.move_index("wave") == 2, "wave move index mismatch")
-	_check(Data.theme_boss_name(0) == "屠夫" and Data.theme_boss_name(1) == "卵囊母蛛", "boss_name mismatch")
+	_check(Data.theme_boss_name(0) == "屠夫" and Data.theme_boss_name(1) == "蜘蛛母后", "boss_name mismatch")
 
 	var run := Run.new()
 	run.start(42)
@@ -351,41 +351,124 @@ func _test() -> void:
 		run.update_enemies(Run.DT)
 	_check(run.enemies.size() == 3 and run.enemies[1].id == "mini", "Splitter JSON spawn failed")
 
-	# Verify Floor 1 Cobweb with boss & Bloodstone 3-floor block in random pool
+	# Verify Cobweb spans 4 floors (free, free, free, fixed lair) & Bloodstone 3-floor block
+	_check(Data.theme_floors(0) == 3 and Data.theme_floors(1) == 4 and Data.theme_floors(2) == 1, "Theme floors mismatch")
+	for depth in 4:
+		run.dungeon.generate(depth, run.rng)
+		var bosses := run.dungeon.rooms.filter(func(r: Dungeon.Room) -> bool: return r.kind == Dungeon.Kind.BOSS)
+		_check(run.dungeon.theme == 1 and run.dungeon.has_boss() == (depth == 3) and bosses.size() == (1 if depth == 3 else 0), "Cobweb floor %d has the wrong rooms" % (depth + 1))
+	_check(run.dungeon.rooms.size() == 1 and run.dungeon.rooms[0].lair, "Cobweb floor 4 must be the lair alone")
 	run.dungeon.generate(0, run.rng)
-	_check(run.dungeon.theme == 1 and run.dungeon.has_boss(), "Floor 1 must be Cobweb with boss")
-	var boss_idx := -1
+	# 蛛巢前三层越往下房间越多、越绕：每层 300 个种子
+	var shape_of := []
+	for depth in 3:
+		var least := 99
+		var most := 0
+		var ends := 0.0
+		var longest := 0.0
+		var loops := 0.0
+		var share := 9.0                         # 最远的房间要走过几成房间
+		var doors := [0, 0, 0, 0, 0]
+		for seed_value in 300:
+			var maze := Dungeon.new()
+			var dice := RandomNumberGenerator.new()
+			dice.seed = seed_value
+			maze.forced_start_theme = 1
+			maze._roll_themes(dice)
+			maze.theme = 1
+			maze.depth = depth
+			var rule := Data.theme_floor_rule(1, depth)
+			maze._grow_rooms(rule, dice)
+			maze._deal_specials(rule.specials, dice, true)
+			var count := maze.rooms.filter(func(r: Dungeon.Room) -> bool: return r.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT]).size()     # 奖励房不占名额
+			least = mini(least, count)
+			most = maxi(most, count)
+			var steps := Array(maze._steps_from(0))
+			_check(not steps.has(-1), "Every room must be reachable (floor %d seed %d)" % [depth + 1, seed_value])
+			var cells := {}
+			var links := 0
+			for room in maze.rooms:
+				cells[room.cell] = true
+				links += room.links.size()
+				ends += 1.0 if room.links.size() == 1 else 0.0
+				for other in room.links:
+					_check((maze.rooms[other].cell - room.cell).length_squared() == 1 and maze.rooms[other].links.has(maze.rooms.find(room)), "Links must join neighbours both ways")
+			_check(cells.size() == maze.rooms.size(), "Two rooms share a cell")
+			for kind in [Dungeon.Kind.TREASURE, Dungeon.Kind.SHOP, Dungeon.Kind.REST, Dungeon.Kind.EVENT]:
+				var key: String = {Dungeon.Kind.TREASURE: "treasure", Dungeon.Kind.SHOP: "shop", Dungeon.Kind.REST: "rest", Dungeon.Kind.EVENT: "event"}[kind]
+				var due := int(rule.specials.get(key, 0))
+				_check(maze.rooms.filter(func(r: Dungeon.Room) -> bool: return r.kind == kind).size() == due, "Wrong number of %s rooms on floor %d" % [key, depth + 1])
+			var route := maze._route()
+			_check(maze.rooms[maze.gate].kind == Dungeon.Kind.FIGHT and steps.max() == steps[maze.gate] and steps.count(steps.max()) == 1, "The gate must be in the one farthest room (floor %d seed %d)" % [depth + 1, seed_value])
+			_check(route.size() == steps[maze.gate] + 1 and route.slice(1).all(func(i: int) -> bool: return maze.rooms[i].kind == Dungeon.Kind.FIGHT), "No reward room may sit on the way to the gate (floor %d seed %d)" % [depth + 1, seed_value])
+			longest += steps.max()
+			share = minf(share, float(steps[maze.gate]) / count)
+			for room in maze.rooms:
+				doors[room.links.size()] += 1
+			loops += links / 2 - maze.rooms.size() + 1
+		_check([least, most] == [[6, 8], [10, 15], [18, 24]][depth], "Floor %d has %d to %d rooms" % [depth + 1, least, most])
+		shape_of.append([ends / 300.0, longest / 300.0, loops / 300.0])
+		_check(share >= 0.65, "Floor %d: the way to the gate is too short, %.2f of the fight rooms" % [depth + 1, share])
+		_check(doors[4] == 0, "No room may have four doors")
+		var all: float = doors.reduce(func(sum: int, v: int) -> int: return sum + v, 0)
+		_check(doors[3] / all < 0.3, "Too many rooms with three doors on floor %d" % (depth + 1))
+		print("floor %d: %d-%d fight rooms, dead ends %.1f, gate %.1f rooms away (at least %d%% of the fight rooms), loops %.1f, rooms with 1/2/3 doors %d%%/%d%%/%d%%" % [depth + 1, least, most, ends / 300.0, longest / 300.0, int(share * 100), loops / 300.0, roundi(doors[1] / all * 100), roundi(doors[2] / all * 100), roundi(doors[3] / all * 100)])
+	# 战争迷雾：地图只给出去过的房间，没去过的一点不漏
+	var fog := Dungeon.new()
+	var fog_dice := RandomNumberGenerator.new()
+	fog_dice.seed = 7
+	fog.forced_start_theme = 1
+	fog.generate(0, fog_dice)
+	fog.generate(2, fog_dice)
+	var walked := [0]
+	for i in 12:
+		var map := fog.seen_map()
+		_check(map.rooms.size() == walked.size() and map.rooms.all(func(r: int) -> bool: return walked.has(r)), "The map must show visited rooms only")
+		_check(map.links.all(func(l: Array) -> bool: return walked.has(l[0]) and walked.has(l[1])), "Links to unseen rooms must stay hidden")
+		_check(map.exits.size() == walked.reduce(func(sum: int, r: int) -> int: return sum + fog.rooms[r].links.filter(func(l: int) -> bool: return not walked.has(l)).size(), 0), "Every unexplored door must show as a stub")
+		var xs := walked.map(func(r: int) -> int: return fog.rooms[r].cell.x)
+		var ys := walked.map(func(r: int) -> int: return fog.rooms[r].cell.y)
+		_check(map.area.size == Vector2(xs.max() - xs.min(), ys.max() - ys.min()), "The map must not give away the size of the floor")
+		for r: int in walked:
+			_check(map.area.grow(0.1).has_point(fog.rooms[r].cell), "The map must frame every visited room")
+		var next: int = map.exits.map(func(way: Array) -> int: return fog.neighbor_in(way[1], way[0]))[0]
+		fog.enter(next)
+		walked.append(next)
+	var awake := Dungeon.new()                   # 已觉醒血脉：没有奇遇房，也不多出战斗房
+	for seed_value in 40:
+		var dice := RandomNumberGenerator.new()
+		dice.seed = seed_value
+		awake.forced_start_theme = 1
+		awake.generate(0, dice)
+		awake.generate(2, dice, false)
+		var fights := awake.rooms.filter(func(r: Dungeon.Room) -> bool: return r.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT]).size()
+		_check(fights >= 18 and fights <= 24 and awake.rooms.size() == fights + 5, "Awakened floors must keep the fight room count")
+	for i in 3:
+		_check(shape_of[0][i] < shape_of[1][i] and shape_of[1][i] < shape_of[2][i], "Deeper floors must be more tangled: %s" % [shape_of])
+
+	# 副本各打各的：选了哪个就只有它自己的层；所有怪在某个副本里都还刷得出来
+	var seen := {}
+	for theme in Data.themes().size():
+		run.start(42, theme)
+		var floors := Data.theme_floors(theme)
+		_check(run.dungeon.floor_count() == floors, "Dungeon %d must only have its own floors" % theme)
+		for depth in floors:
+			run._start_floor(depth)
+			var bosses := run.dungeon.rooms.filter(func(r: Dungeon.Room) -> bool: return r.kind == Dungeon.Kind.BOSS)
+			_check(run.dungeon.theme == theme and bosses.size() == (1 if depth == floors - 1 else 0), "Dungeon %d floor %d has the wrong rooms" % [theme, depth + 1])
+			_check(theme == 1 or run.dungeon.rooms.any(func(r: Dungeon.Room) -> bool: return r.kind == Dungeon.Kind.SHOP), "Dungeon %d floor %d has no shop" % [theme, depth + 1])
+			for enemy in run._pick_spawns(200.0):
+				seen[enemy] = true
+	for enemy: int in Data.spawn_pool():
+		_check(seen.has(enemy), "%s never spawns in any dungeon" % Data.enemy(enemy).id)
+	run.start(42, 0)
+	run._start_floor(2)
 	for i in run.dungeon.rooms.size():
 		if run.dungeon.rooms[i].kind == Dungeon.Kind.BOSS:
-			boss_idx = i
+			run._enter_room(i, Dungeon.START)
+			_check(run.enemies.size() == 1 and run.enemies[0].display_name == "屠夫", "Theme 0 boss_name mismatch")
 			break
-	_check(boss_idx >= 0, "Floor 1 Cobweb must contain a BOSS room")
-	if boss_idx >= 0:
-		run.dungeon.rooms[boss_idx].cleared = false
-		run.dungeon.rooms[boss_idx].spawned = false
-		run._enter_room(boss_idx, Dungeon.START)
-		_check(run.enemies.size() == 1 and run.enemies[0].display_name == "卵囊母蛛", "Theme 1 boss_name mismatch")
-	var bloodstone_start := -1
-	for depth in range(1, run.dungeon.floor_count()):
-		if run.dungeon.theme_at(depth) == 0:
-			bloodstone_start = depth
-			break
-	_check(bloodstone_start >= 1 and bloodstone_start + 2 < run.dungeon.floor_count(),
-		"Bloodstone must appear as a 3-floor block in the random pool")
-	if bloodstone_start >= 1:
-		for offset in 3:
-			_check(run.dungeon.theme_at(bloodstone_start + offset) == 0, "Bloodstone floors must be consecutive")
-		run.dungeon.generate(bloodstone_start, run.rng)
-		_check(not run.dungeon.has_boss(), "Bloodstone floor 1 must not have a boss")
-		run.dungeon.generate(bloodstone_start + 1, run.rng)
-		_check(not run.dungeon.has_boss(), "Bloodstone floor 2 must not have a boss")
-		run.dungeon.generate(bloodstone_start + 2, run.rng)
-		_check(run.dungeon.has_boss(), "Bloodstone floor 3 must have a boss")
-		for i in run.dungeon.rooms.size():
-			if run.dungeon.rooms[i].kind == Dungeon.Kind.BOSS:
-				run._enter_room(i, Dungeon.START)
-				_check(run.enemies.size() == 1 and run.enemies[0].display_name == "屠夫", "Theme 0 boss_name mismatch")
-				break
+	run.start(42)
 
 	# Verify events.json & meta.json tables
 	_check(Data.events().size() == 10, "Expected 10 events in events.json")

@@ -51,7 +51,7 @@ const CHARGED_SWING_DURATION := 0.52
 const HIT_FLASH_DURATION := 0.36
 
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META }
-enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON, SPIDER_BASIC, SPIDER_SILK, SPIDER_ROCK, SPIDER_FIRE, SPIDER_VENOM }
+enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON, SPIDER_BASIC, SPIDER_SILK, SPIDER_ROCK, SPIDER_FIRE, SPIDER_VENOM, SPIDER_REAPER }
 enum Pickup { TREASURE = -4, GATE = -3, CHEST = -2, REST = -1 }
 # 隐身烟雾宝物 id（data/treasures.json）
 const TREASURE_SMOKE := "invisibility_smoke"
@@ -123,6 +123,7 @@ class Player:
 	var afterimage_time := 0.0
 	var afterimage_pos := Vector2.ZERO
 	var input_lock := 0.0
+	var held := false                ## 被葬刀蛛钉在爪上：不能动，画面由它的骨架画
 	var blade_glow := 0.0
 	var eye_glow := 0.0
 	var slash_time := 0.0
@@ -432,6 +433,8 @@ class Enemy:
 	var attack := 0                  ## 第几招
 	var fired := false               ## 这一招已经生效过
 	var heading := 0.0               ## 身子实际朝哪（弧度）；facing 是画出来的斜向
+	var leap_from := Vector2.ZERO    ## 跃斩从哪跳、落到哪（reaper_ai.gd）
+	var leap_to := Vector2.ZERO
 	var nav_dir := Vector2.ZERO      ## 直线被岩壁挡住时的绕行方向；零 = 直走
 
 	func to_save_dict() -> Dictionary:
@@ -461,6 +464,7 @@ class Enemy:
 			"shoot": shoot,
 			"teleport": teleport,
 			"split": split,
+			"raged": raged,
 			"facing": [facing.x, facing.y],
 			"gait": gait,
 			"stride": stride,
@@ -518,6 +522,7 @@ class Enemy:
 		enemy.shoot = float(data.get("shoot", 2.2))
 		enemy.teleport = float(data.get("teleport", 4.0))
 		enemy.split = bool(data.get("split", false))
+		enemy.raged = bool(data.get("raged", false))
 		var f = data.get("facing", [0.0, 1.0])
 		if typeof(f) == TYPE_ARRAY and f.size() == 2:
 			enemy.facing = Vector2(float(f[0]), float(f[1]))
@@ -546,6 +551,9 @@ class Enemy:
 			enemy.phase = 0                  # 旧存档的招式对不上了：从走位重新开始
 			enemy.act = ""
 			enemy.attack = 0
+		if enemy.ai == "reaper":             # 招式中途的落点、钉住的主角都没存：从走位重新开始
+			enemy.phase = 0
+			enemy.act = ""
 		var av = data.get("avoid_dir", [0.0, 0.0])
 		if typeof(av) == TYPE_ARRAY and av.size() == 2:
 			enemy.avoid_dir = Vector2(float(av[0]), float(av[1]))
@@ -1039,7 +1047,7 @@ func _start_floor(depth: int) -> void:
 	# 血脉觉醒后不再生成血脉奇遇房
 	dungeon.generate(depth, rng, player.branch == 0)
 	_enter_room(0, dungeon.start_position())
-	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_name(dungeon.theme)], 2.6)
+	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_boss_name(dungeon.theme) if dungeon.rooms[0].lair else Data.theme_name(dungeon.theme)], 2.6)
 	save_crash_snapshot()
 
 func next_floor() -> void:
@@ -1286,7 +1294,13 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 	if not room.cleared and not enemies.any(func(enemy: Enemy) -> bool: return enemy.hp > 0.0):
 		room.cleared = true
 		dungeon.door_open = true
-		if not dungeon.has_boss() and room.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT]:
+		if dungeon.gate >= 0:                    # 门固定在最远的房间，清完那间就开，岔路打不打随玩家
+			if dungeon.index == dungeon.gate and not _floor_has_gate():
+				_add_pickup(Pickup.GATE, _gate_position())
+				_set_banner("下层之门已开启", 2.0)
+			else:
+				_set_banner("门已开启", 1.3)
+		elif not dungeon.has_boss() and room.kind in [Dungeon.Kind.START, Dungeon.Kind.FIGHT]:
 			var remaining := _remaining_combat_rooms()
 			if remaining == 0 and not _floor_has_gate():
 				_add_pickup(Pickup.GATE, _gate_position())
@@ -1358,11 +1372,20 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	if room.kind == Dungeon.Kind.EVENT and player.branch != 0:
 		room.kind = Dungeon.Kind.FIGHT
 	match room.kind:
+		Dungeon.Kind.FIGHT when not room.guard.is_empty():
+			var guard := spawn_enemy(Data.enemy_index(room.guard) as EnemyType, _boss_position(player.pos))
+			guard.display_name = Data.enemy(guard.type).name
+			_set_banner(guard.display_name, 2.2)
 		Dungeon.Kind.START, Dungeon.Kind.FIGHT:
 			var cavern := _cavern()
 			for type in _pick_spawns(_spawn_budget(index)):
 				var spawned := spawn_enemy(type, _spawn_position(player.pos, 170.0))
 				spawned.asleep = not cavern.is_empty()
+		Dungeon.Kind.BOSS when room.lair:
+			# 母后只有占位，还没有战斗：进房就算清完，出口开着
+			room.cleared = true
+			dungeon.door_open = true
+			_add_pickup(Pickup.GATE, dungeon.lair_point("exit"))
 		Dungeon.Kind.BOSS:
 			var position := _boss_position(player.pos)
 			var boss := spawn_enemy(EnemyType.BOSS, position)
@@ -1407,9 +1430,9 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	# 进门就给一小段无敌，避免刚落地就被贴脸
 	player.invulnerable = maxf(player.invulnerable, 0.85)
 
-## 这间房有几个刷怪名额：主题写了 spawn_budget [最少, 最多] 就越靠近 Boss 房越多，再上下浮动一点；没写的按层数
+## 这间房有几个刷怪名额：主题写了 spawn_budget [最少, 最多] 就越靠近 Boss 房（没有 Boss 的层是离起点越远）越多，再上下浮动一点；没写的按层数
 func _spawn_budget(index: int) -> float:
-	var span := Data.theme_spawn_budget(dungeon.theme)
+	var span := Data.theme_spawn_budget(dungeon.theme, dungeon.depth)
 	if span == Vector2.ZERO:
 		return 3 + dungeon.depth + rng.randi_range(0, 1)
 	var sway := rng.randf_range(-1.0, 1.0)
@@ -1419,14 +1442,14 @@ func _spawn_budget(index: int) -> float:
 ## 没有刷怪表的从公共怪物池抽，一只占一个名额
 func _pick_spawns(budget: float) -> Array[EnemyType]:
 	var out: Array[EnemyType] = []
-	var table := Data.theme_spawns(dungeon.theme)
+	var table := Data.theme_spawns(dungeon.theme, dungeon.depth)
 	if table.is_empty():
 		var pool := Data.spawn_pool()
-		var size: int = mini(pool.size(), [4, 5, 8, 9, 11][mini(dungeon.depth, 4)])
+		var size: int = mini(pool.size(), [4, 5, 8, 9, 11][mini(dungeon.rank(), 4)])
 		for i in int(budget):
 			out.append(pool[rng.randi_range(0, size - 1)] as EnemyType)
 		return out
-	var room_for := maxf(1.0, budget / maxf(Data.theme_spawn_budget(dungeon.theme).x, 1.0))   # max 是名额最少时的上限，名额多了按比例放宽
+	var room_for := maxf(1.0, budget / maxf(Data.theme_spawn_budget(dungeon.theme, dungeon.depth).x, 1.0))   # max 是名额最少时的上限，名额多了按比例放宽
 	while true:
 		var open := table.filter(func(row: Dictionary) -> bool: return row.cost <= budget + 0.001 and out.count(row.enemy) < roundi(row.max * room_for))
 		if open.is_empty():
@@ -1522,7 +1545,7 @@ func _boss_variant() -> int:
 		return 0
 	if dungeon.theme == 1 and variants.size() > 1:
 		return 1
-	return dungeon.depth % variants.size()
+	return dungeon.rank() % variants.size()
 
 func _boss_position(from: Vector2) -> Vector2:
 	# 永远挑离玩家入口最远的空地，别让 BOSS 蹲在门口
@@ -2855,6 +2878,17 @@ func hurt_player(damage: float, ailment := "") -> void:
 	notice.emit(player.pos, "-%s" % str(snappedf(damage, 0.01)), Color.LIGHT_CORAL)
 	afflict(ailment)
 
+## 钉在爪上挨的一下：主角躲不了，所以不看受击保护
+func gore_player(damage: float, ailment: String) -> void:
+	if player.hp <= 0.0:
+		return
+	player.hp = maxf(0.0, player.hp - damage)
+	player.hit_flash = 1.0
+	hurt_slowdown = maxf(hurt_slowdown, 0.06)
+	hero_action.emit("hero_hurt", false)
+	notice.emit(player.pos, "-%s" % str(snappedf(damage, 0.01)), Color.LIGHT_CORAL)
+	afflict(ailment)
+
 ## 这一下是不是打在正面的硬壳上（enemies.json 的 front）。direction 是攻击前进的方向
 func _hits_front(enemy: Enemy, direction: Vector2) -> bool:
 	var def := Data.enemy(enemy.type)
@@ -2934,7 +2968,7 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 		_add_pickup(Pickup.GATE, enemy.pos)
 		dungeon.door_open = true
 		dungeon.rooms[dungeon.index].cleared = true
-		_set_banner("守卫已斩", 2.0)
+		_set_banner("守卫已斩 · 归途已开", 2.0)
 	else:
 		player.coins += rng.randi_range(0, 2)
 
@@ -3091,6 +3125,8 @@ func spawn_enemy(type: EnemyType, position: Vector2) -> Enemy:
 	enemy.offset = rng.randf_range(0.0, TAU)
 	if enemy.ai == "spider":
 		SpiderAi.ready(self, enemy)
+	elif enemy.ai == "reaper":
+		ReaperAi.ready(enemy)
 	enemies.append(enemy)
 	return enemy
 
@@ -3148,6 +3184,8 @@ func _wake(enemy: Enemy) -> void:
 func update_enemies(dt: float) -> void:
 	var pending: Array[Vector3] = []
 	var wake_distance := float(_cavern().get("wake_distance", INF))
+	if player.held and not enemies.any(ReaperAi.holding):
+		player.held = false
 	for enemy in enemies:
 		enemy.hurt = maxf(0.0, enemy.hurt - dt)
 		enemy.block_flash = maxf(0.0, enemy.block_flash - dt)
@@ -3209,7 +3247,8 @@ func update_enemies(dt: float) -> void:
 				notice.emit(enemy.pos, str(bvar.summon_notice), Color.KHAKI)
 		var spider_boss := boss and variant == 1
 		var soldier := enemy.ai == "soldier"
-		var spider := enemy.ai == "spider"
+		var reaper := enemy.ai == "reaper"
+		var spider := enemy.ai == "spider" or reaper     # 自己管朝向、走位和伤害
 		if enemy.type == EnemyType.CHARGER or (boss and variant == 0):
 			velocity = _charge(enemy, angle, boss, rage, dt)
 		elif spider_boss:
@@ -3236,6 +3275,8 @@ func update_enemies(dt: float) -> void:
 			velocity = _ranged_boss(enemy, angle, distance, variant, rage, dt)
 		elif soldier:
 			velocity = _soldier(enemy, delta, dt)
+		elif reaper:
+			velocity = ReaperAi.step(self, enemy, delta, dt)
 		elif spider:
 			velocity = SpiderAi.step(self, enemy, delta, dt)
 		elif enemy.type == EnemyType.CASTER:
@@ -3371,6 +3412,8 @@ func _soldier(enemy: Enemy, delta: Vector2, dt: float) -> Vector2:
 
 func _hurt_radius(enemy: Enemy) -> float:
 	# 蜘蛛贴图比碰撞圈大得多，判定跟着视觉走，别让刀尖明明砍到腿却打空
+	if enemy.ai == "reaper":                   # 体型比能钻过的岩缝大得多，单独配
+		return ReaperAi.spec_of(enemy).hurt_radius
 	if dungeon.theme == 1 or enemy.ai == "spider":
 		return enemy.radius * (1.9 if enemy.type == EnemyType.BOSS else 1.7)
 	return enemy.radius
