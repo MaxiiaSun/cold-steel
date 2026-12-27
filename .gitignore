@@ -6,3 +6,5 @@
 *.pdb
 *.exe
 *.ppm
+# Spine 运行库：授权要求每位使用者自备，不随仓库分发，装法见 docs/spine-runtime.md
+Godot/bin/

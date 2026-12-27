@@ -24,6 +24,7 @@
         {
           "rooms": [6, 8], "grid": [5, 4], "reach": 0.65, "branch": 0.4, "loops": [0, 0],
           "specials": {"treasure": 1, "rest": 1, "event": 1},
+          "guard": "spider_reaper",
           "spawn_budget": [8, 10],
           "spawns": [
             {"enemy": "spider_basic", "weight": 6},
@@ -61,13 +62,13 @@
         "egg_extra": [1, 3],
         "door_shift": 0.22,
         "shapes": {
-          "_doc": "八种外形，同一层里轮着发，用完一轮才重复。grow 为外框比 rooms 里的宽高放大几倍（挖得越深放得越大，地面大小才不变）；mounds 盖过 rooms 里的岩丘数量；boss 为 Boss 房也能用，roomy_share 为这种外形的 Boss 房至少几成地面连成大片空地（默认 0.62）",
+          "_doc": "八种外形，同一层里轮着发，用完一轮才重复。grow 为外框比 rooms 里的宽高放大几倍（挖得越深放得越大，地面大小才不变）；mounds 盖过 rooms 里的岩丘数量；boss 为 Boss 房也能用，roomy_share 为这种外形的 Boss 房至少几成地面连成大片空地（默认 0.62）；guard 写 false 的外形不给守关房用（floor_rules 的 guard）",
           "hall": {"grow": [1.0, 1.0], "boss": true},
           "cavern": {"grow": [1.08, 1.1], "boss": true},
           "cross": {"grow": [1.26, 1.28], "mounds": [0, 1], "boss": true, "roomy_share": 0.45},
           "hourglass": {"grow": [1.08, 1.12], "boss": true, "roomy_share": 0.5},
           "bend": {"grow": [1.06, 1.08], "boss": true, "roomy_share": 0.55},
-          "ring": {"grow": [1.14, 1.22], "mounds": [0, 0], "boss": true, "roomy_share": 0.35},
+          "ring": {"grow": [1.14, 1.22], "mounds": [0, 0], "boss": true, "guard": false, "roomy_share": 0.35},
           "twin": {"grow": [1.28, 1.16], "mounds": [1, 2]},
           "gallery": {"grow": [1.36, 1.28], "mounds": [0, 0]},
           "round": {"grow": [1.0, 1.0]}

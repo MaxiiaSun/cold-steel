@@ -101,6 +101,7 @@ class Room:
 	var eggs_rolled := false
 	var variant := 0
 	var broken_fixtures: Array[int] = []
+	var guard := ""                      ## 守关的怪（enemies.json 的 id）：下层之门那间只刷它一只，按 Boss 房的格局长
 	var lair := false                    ## 主题末层那间固定的首领房：不随种子变，见 dungeon.json 的 cavern.lair
 
 	func _init(location: Vector2i, room_kind: int) -> void:
@@ -147,6 +148,7 @@ class Room:
 			"variant": variant,
 			"broken_fixtures": broken_fixtures.duplicate(),
 			"lair": lair,
+			"guard": guard,
 		}
 
 	static func from_save_dict(data: Dictionary) -> Room:
@@ -166,6 +168,7 @@ class Room:
 		room.eggs_rolled = bool(data.get("eggs_rolled", false))
 		room.variant = int(data.get("variant", 0))
 		room.lair = bool(data.get("lair", false))
+		room.guard = str(data.get("guard", ""))      # 旧存档没有：那一层照旧刷小怪
 		var broken_raw = data.get("broken_fixtures", [])
 		if typeof(broken_raw) == TYPE_ARRAY:
 			for raw_id in broken_raw:
@@ -357,6 +360,7 @@ func generate(floor_index: int, rng: RandomNumberGenerator, allow_event := true)
 	else:
 		_grow_rooms(rule, rng, allow_event)
 		_deal_specials(rule.specials, rng, allow_event)
+		rooms[gate].guard = rule.guard
 	rooms[0].cleared = depth > 0
 	# 每层 10 套房间变体，洗牌后依次分配，同一层内尽量不重复
 	var deck: Array[int] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
@@ -556,6 +560,10 @@ func _size_rooms() -> void:
 		rng.seed = _room_seed(room, 311)
 		room.size = CavernLayout.roll_size(rng, cavern.rooms[_room_role(room)], cavern.shapes[_plan_for(i).shape].grow)
 
+## 要给大块头腾地方的房间：Boss 房，和有守关怪的门房间
+func _is_den(room: Room) -> bool:
+	return room.kind == Kind.BOSS or not room.guard.is_empty()
+
 ## 外形像发牌一样分给各房间，一层里用完一轮才会重复；Boss 房先挑，只要够它施展的
 func _plan_for(room_index: int) -> CavernLayout.Plan:
 	if rooms[room_index].lair:
@@ -568,7 +576,7 @@ func _plan_for(room_index: int) -> CavernLayout.Plan:
 		rng.seed = hash([map_seed, depth, 613])
 		var deck: Array[String] = []
 		var order := range(rooms.size())
-		order.sort_custom(func(a: int, b: int) -> bool: return rooms[a].kind == Kind.BOSS and rooms[b].kind != Kind.BOSS or (rooms[a].kind == Kind.BOSS) == (rooms[b].kind == Kind.BOSS) and a < b)
+		order.sort_custom(func(a: int, b: int) -> bool: return _is_den(rooms[a]) and not _is_den(rooms[b]) or _is_den(rooms[a]) == _is_den(rooms[b]) and a < b)
 		for i: int in order:
 			if deck.is_empty():
 				deck.assign(CavernLayout.SHAPES)
@@ -578,7 +586,7 @@ func _plan_for(room_index: int) -> CavernLayout.Plan:
 					deck[k] = deck[j]
 					deck[j] = swap
 			var pick := 0
-			while rooms[i].kind == Kind.BOSS and pick < deck.size() - 1 and not shapes[deck[pick]].get("boss", false):
+			while _is_den(rooms[i]) and pick < deck.size() - 1 and not (shapes[deck[pick]].get("boss", false) and (rooms[i].guard.is_empty() or shapes[deck[pick]].get("guard", true))):
 				pick += 1
 			_plans[i] = CavernLayout.make_plan(deck.pop_at(pick), hash([map_seed, depth, rooms[i].cell, 619]))
 	return _plans[room_index]
@@ -586,8 +594,9 @@ func _plan_for(room_index: int) -> CavernLayout.Plan:
 func _room_role(room: Room) -> String:
 	if room.lair:
 		return "lair"
+	if _is_den(room):
+		return "boss"
 	match room.kind:
-		Kind.BOSS: return "boss"
 		Kind.TREASURE, Kind.SHOP, Kind.REST: return "small"
 	return "fight"                       # 奇遇房可能变回战斗房，格局按战斗房算
 
@@ -603,7 +612,7 @@ func _layout_for(room_index: int) -> CavernLayout.Layout:
 				doors[direction] = _door_cells(direction, room_index)
 		var spec: Dictionary = cavern.rooms[_room_role(room)].duplicate()
 		var use: String = {Kind.BOSS: "boss", Kind.TREASURE: "treasure", Kind.SHOP: "shop", Kind.REST: "rest", Kind.EVENT: "event"}.get(room.kind, "")
-		spec.center = cavern.center.get(use, [])
+		spec.center = cavern.center.get("boss" if _is_den(room) else use, [])
 		var plan := _plan_for(room_index)
 		spec.merge(cavern.shapes[plan.shape], true)
 		if room.lair:

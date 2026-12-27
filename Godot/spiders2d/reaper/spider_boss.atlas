@@ -1,0 +1,117 @@
+spider_boss.png
+  size: 2048, 888
+  filter: Nearest, Nearest
+weapon_nodachi
+  bounds: 4, 4, 80, 332
+weapon_spear
+  bounds: 92, 4, 52, 272
+weapon_knight
+  bounds: 152, 4, 76, 236
+weapon_ring
+  bounds: 236, 4, 56, 228
+abdomen_NE
+  bounds: 300, 4, 236, 220
+abdomen_NW
+  bounds: 544, 4, 236, 220
+abdomen_S
+  bounds: 788, 4, 208, 212
+weapon_indigo
+  bounds: 1004, 4, 52, 212
+abdomen_N
+  bounds: 1064, 4, 208, 208
+weapon_ninja
+  bounds: 1280, 4, 52, 200
+weapon_tang
+  bounds: 1340, 4, 44, 196
+abdomen_SE
+  bounds: 1392, 4, 236, 188
+abdomen_SW
+  bounds: 1636, 4, 236, 188
+abdomen_E
+  bounds: 4, 344, 260, 184
+abdomen_W
+  bounds: 272, 344, 260, 184
+weapon_bone
+  bounds: 540, 344, 60, 184
+weapon_cleaver
+  bounds: 608, 344, 64, 180
+weapon_white
+  bounds: 680, 344, 32, 180
+weapon_broken
+  bounds: 720, 344, 60, 172
+head_N
+  bounds: 788, 344, 128, 152
+scythe
+  bounds: 924, 344, 292, 152
+scythe_tip
+  bounds: 1224, 344, 292, 152
+venom
+  bounds: 1524, 344, 292, 152
+venom_tip
+  bounds: 4, 536, 292, 152
+eyes_S
+  bounds: 304, 536, 128, 148
+head_S
+  bounds: 440, 536, 128, 148
+eyes_SE
+  bounds: 576, 536, 140, 140
+eyes_SW
+  bounds: 724, 536, 140, 140
+head_NE
+  bounds: 872, 536, 140, 140
+head_NW
+  bounds: 1020, 536, 140, 140
+head_SE
+  bounds: 1168, 536, 140, 140
+head_SW
+  bounds: 1316, 536, 140, 140
+weapon_dagger
+  bounds: 1464, 536, 48, 136
+hero_E
+  bounds: 1520, 536, 152, 128
+hero_N
+  bounds: 1680, 536, 144, 128
+hero_NE
+  bounds: 1832, 536, 208, 128
+hero_NW
+  bounds: 4, 696, 96, 128
+hero_S
+  bounds: 108, 696, 144, 128
+hero_SE
+  bounds: 260, 696, 96, 128
+hero_SW
+  bounds: 364, 696, 200, 128
+hero_W
+  bounds: 572, 696, 136, 128
+spark
+  bounds: 716, 696, 113, 113
+eyes_E
+  bounds: 837, 696, 164, 112
+eyes_W
+  bounds: 1009, 696, 164, 112
+head_E
+  bounds: 1181, 696, 164, 112
+head_W
+  bounds: 1353, 696, 164, 112
+forearm
+  bounds: 1525, 696, 144, 88
+dust
+  bounds: 1677, 696, 146, 85
+arm
+  bounds: 1831, 696, 168, 64
+tibia
+  bounds: 4, 832, 140, 52
+femur
+  bounds: 152, 832, 168, 48
+trail
+  bounds: 328, 832, 192, 48
+wound
+  bounds: 528, 832, 76, 48
+claw
+  bounds: 612, 832, 156, 44
+fang
+  bounds: 776, 832, 84, 44
+splat
+  bounds: 868, 832, 76, 44
+drip
+  bounds: 952, 832, 32, 40

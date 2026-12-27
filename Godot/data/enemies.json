@@ -370,6 +370,203 @@
           }
         ]
       }
+    },
+    {
+      "id": "spider_reaper",
+      "name": "葬刀蛛",
+      "radius": 26.0,
+      "hp": 1350,
+      "speed": 100,
+      "damage": 1.0,
+      "xp": 40,
+      "color": "#8fb6d6",
+      "armored": false,
+      "hit_material": "chitin",
+      "push_factor": 0.05,
+      "sides": 8,
+      "ai": "reaper",
+      "elite": true,
+      "spawn_cost": 8.0,
+      "death_time": 3.6,
+      "reaper": {
+        "scale": 5.1,
+        "hurt_radius": 66,
+        "depth": 0.46,
+        "near": 142,
+        "rage_at": 0.5,
+        "rage_pace": 1.2,
+        "rage_cooldown": 0.8,
+        "ailment": "poisoned",
+        "heavy_stab": 2.0,
+        "sidestep": 180,
+        "leap_short": 105,
+        "leap_most": 480,
+        "warn": "#f2b06a",
+        "hot": "#ff5a4a",
+        "attacks": [
+          {
+            "act": "scissor",
+            "range": [
+              0,
+              248
+            ],
+            "weight": 2.0,
+            "cooldown": 0.9,
+            "damage": 0.75
+          },
+          {
+            "act": "thrust_sweep",
+            "range": [
+              105,
+              322
+            ],
+            "weight": 3.0,
+            "cooldown": 0.8,
+            "damage": 0.6
+          },
+          {
+            "act": "leap_scissor",
+            "range": [
+              240,
+              680
+            ],
+            "weight": 3.0,
+            "cooldown": 0.7,
+            "rest": 4.0,
+            "damage": 0.9
+          },
+          {
+            "act": "grab_thrust",
+            "range": [
+              120,
+              322
+            ],
+            "weight": 2.0,
+            "cooldown": 1.2,
+            "damage": 0.25,
+            "rage": true
+          }
+        ],
+        "sounds": {
+          "telegraph": [
+            {
+              "file": "spider_hiss",
+              "takes": 3,
+              "volume": -3,
+              "pitch": 0.72
+            }
+          ],
+          "roar": [
+            {
+              "file": "spider_death_cry_heavy",
+              "takes": 3,
+              "volume": 0,
+              "pitch": 0.85
+            },
+            {
+              "file": "spider_hiss",
+              "takes": 3,
+              "volume": 0,
+              "pitch": 0.6
+            }
+          ],
+          "phase2": [
+            {
+              "file": "acid",
+              "takes": 3,
+              "volume": 2,
+              "pitch": 0.9
+            }
+          ],
+          "hit_on": [
+            {
+              "file": "swing",
+              "takes": 3,
+              "volume": 2,
+              "pitch": 0.82
+            }
+          ],
+          "clash": [
+            {
+              "material": "light_metal",
+              "volume": 0
+            }
+          ],
+          "leap": [
+            {
+              "file": "spider_step_heavy",
+              "takes": 3,
+              "volume": 3,
+              "pitch": 0.8
+            },
+            {
+              "file": "swing",
+              "takes": 3,
+              "volume": -2,
+              "pitch": 0.6
+            }
+          ],
+          "land": [
+            {
+              "file": "slam",
+              "takes": 3,
+              "volume": 2,
+              "pitch": 0.9
+            }
+          ],
+          "slam": [
+            {
+              "file": "slam",
+              "takes": 3,
+              "volume": 2,
+              "pitch": 0.85
+            }
+          ],
+          "pin": [
+            {
+              "file": "rip",
+              "takes": 3,
+              "volume": 3,
+              "pitch": 0.9
+            }
+          ],
+          "stab": [
+            {
+              "file": "rip",
+              "takes": 3,
+              "volume": 2
+            },
+            {
+              "file": "swing",
+              "takes": 3,
+              "volume": -2,
+              "pitch": 1.1
+            }
+          ],
+          "release": [
+            {
+              "file": "swing",
+              "takes": 3,
+              "volume": 1,
+              "pitch": 0.7
+            }
+          ],
+          "stuck_on": [
+            {
+              "material": "stone",
+              "volume": 1
+            }
+          ],
+          "death": [
+            {
+              "file": "spider_death_cry_heavy",
+              "takes": 3,
+              "volume": 1,
+              "pitch": 0.75
+            }
+          ]
+        }
+      }
     }
   ],
   "spawn_pool": [

@@ -193,6 +193,7 @@ var phantom_charge_dir := 0
 const PHANTOM_OPACITY_SCALE := 0.5
 var skeleton_squad: SkeletonSquad
 var spiders := SpiderTroop.new()
+var reapers := ReaperTroop.new()
 ## 大房间的 HD-2D 场景；单屏房间、无渲染环境下为 null
 var cavern: Cavern
 var cavern_hold := 0                  ## 主城刚退出时，等它把视口设置还回来再建洞窟
@@ -227,6 +228,8 @@ func _ready() -> void:
 	_entity_mat.shader = preload("res://cavern/entities.gdshader")
 	spiders.field = self
 	add_child(spiders)
+	reapers.field = self
+	add_child(reapers)
 	_over.visible = false
 	_over.draw.connect(_draw_over)
 	add_child(_over)
@@ -745,14 +748,16 @@ func _draw() -> void:
 		plant(pickup.pos)
 		_draw_pickup(pickup)
 	spiders.draw_marks(self)
+	reapers.draw_marks(self)
 	spiders.draw_shades(self)
+	reapers.draw_shades(self)
 	plant(run.player.pos)
 	_draw_player_shade()
 	var ahead: Array[Run.Enemy] = []                    # 站在主角前面的蜘蛛，画在主角之后
 	var spread: Array[Run.Enemy] = run.enemies.duplicate()
 	spread.sort_custom(func(a: Run.Enemy, b: Run.Enemy) -> bool: return a.pos.y < b.pos.y)
 	for enemy in spread:
-		if enemy.ai == "spider" and enemy.pos.y > run.player.pos.y:
+		if enemy.ai in ["spider", "reaper"] and enemy.pos.y > run.player.pos.y:
 			ahead.append(enemy)
 			continue
 		plant(enemy.pos)
@@ -1119,6 +1124,8 @@ func _draw_phantom() -> void:
 
 func _draw_player() -> void:
 	var player := run.player
+	if player.held and reapers.showing():       # 钉在镰爪上：由那副骨架画，见 ReaperTroop
+		return
 	# 判定圆心 pos 已经跟着前踏前移（run.charge_lunge_offset）；影子、拖尾、速度线都按 pos 画，跟着人一起走。
 	# 蓄力 / 释放的像素序列（80×80 格子）直接按判定圆心 pos 画，锚点与 ArmedMotion 的 80×80 像素视图相同。
 	var pos := player.pos
@@ -1353,7 +1360,7 @@ func _walk_frame() -> int:
 ## 蛛巢里主角的影子：把当前这一帧的身形从脚底顺着主光放倒在地上，方向和场景里其他影子一致
 func _draw_player_shade() -> void:
 	var player := run.player
-	if cavern == null or player.hp <= 0.0 or player.blink > 0.0 or armed_motion == null or not armed_motion.ready_to_draw:
+	if cavern == null or (player.held and reapers.showing()) or player.hp <= 0.0 or player.blink > 0.0 or armed_motion == null or not armed_motion.ready_to_draw:
 		return
 	var tex: Texture2D = armed_motion.pixel_view.get_texture()
 	var part := Rect2(Vector2.ZERO, tex.get_size())
@@ -1587,6 +1594,9 @@ func _draw_enemy(enemy: Run.Enemy) -> void:
 		return
 	if enemy.ai == "spider":
 		spiders.draw_enemy(self, enemy)
+		return
+	if enemy.ai == "reaper" and reapers.ready_for(enemy):
+		reapers.draw_enemy(self, enemy)
 		return
 	if run.dungeon.theme == 1 and enemy.type == Run.EnemyType.BOSS:
 		_draw_broodmother(enemy)

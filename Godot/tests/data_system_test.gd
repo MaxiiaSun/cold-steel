@@ -71,7 +71,7 @@ func _test() -> void:
 		and is_equal_approx(float(Data.treasure_by_id("invisibility_smoke").stealth_duration), 5.0)
 		and is_equal_approx(float(Data.treasure_by_id("invisibility_smoke").cooldown), 10.0),
 		"Treasure 隐身烟雾 config values mismatch")
-	_check(Data.enemies().size() == 14, "Expected 14 enemies in enemies.json")
+	_check(Data.enemies().size() == 15, "Expected 15 enemies in enemies.json")
 	_check(Data.moves().size() == 3, "Expected 3 moves in moves.json")
 	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")
 	_check(Data.materials().size() == 13, "Expected 13 materials in materials.json")

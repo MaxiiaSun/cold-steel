@@ -47,7 +47,7 @@ func _test() -> void:
 	var rooms := 0
 	var shapes := {}
 	var fills := {}                              ## 外形 → 地面占外框的几成 [最少, 最多]
-	var ratio := {"fight": [9.0, 0.0], "small": [9.0, 0.0]}
+	var ratio := {"fight": [9.0, 0.0], "small": [9.0, 0.0], "boss": [9.0, 0.0]}
 	for turn in 70:                              # 60 个种子的第 1 层，再抽 10 个种子看第 2、3 层
 		var seed_value := turn + 1 if turn < 60 else turn - 59
 		var floor_index := 0 if turn < 60 else 1 + turn % 2
@@ -59,7 +59,11 @@ func _test() -> void:
 		var d := run.dungeon
 		_check(d.theme == 1 and not d.has_boss(), "Cobweb floors 1-3 must be free floors without a boss")
 		var here := {}
-		for i in d.rooms.size():
+		var order := range(d.rooms.size())
+		if floor_index == 0:                     # 守关房先挑外形，照发牌的次序看有没有重复
+			order.erase(d.gate)
+			order.push_front(d.gate)
+		for i: int in order:
 			d.door_open = true
 			run._enter_room(i, d.center(i))
 			d.door_open = true
@@ -84,7 +88,8 @@ func _test() -> void:
 			var role := d._room_role(d.rooms[i])
 			var k := layout.floor_cells / OLD_FLOOR
 			ratio[role] = [minf(ratio[role][0], k), maxf(ratio[role][1], k)]
-			_check(k >= 1.95 and k <= 3.05, tag + " floor is %.2f x of the old room" % k)
+			_check((role == "boss") == (floor_index == 0 and i == d.gate), tag + " only the guarded gate room is boss-sized")
+			_check(k >= 2.95 and k <= 4.05 if role == "boss" else k >= 1.95 and k <= 3.05, tag + " floor is %.2f x of the old room" % k)
 			_check(not d.blocks_circle(d.center(), 40.0), tag + " center must be free")
 			_check(not d.blocks_circle(d.start_position(), 12.0) and not run._egg_blocks(d.start_position()), tag + " start must be free")
 			var walk := _reach(d, Run.PLAYER_RADIUS)
@@ -105,7 +110,13 @@ func _test() -> void:
 			for enemy in run.enemies:
 				_check(not d.blocks_circle(enemy.pos, enemy.radius), tag + " enemy in rock")
 				_check(walk.has(d.cell_at(enemy.pos)) or enemy.type == Run.EnemyType.BOSS, tag + " enemy unreachable")
-				if enemy.type == Run.EnemyType.BOSS:
+				if enemy.id == "spider_reaper":
+					var body := _reach(d, enemy.radius)
+					for direction: Vector2i in Dungeon.DIRECTIONS:
+						if d.neighbor_in(direction) >= 0:
+							var door: Vector2i = d._door_cells(direction)[0]
+							_check(body.keys().any(func(c: Vector2i) -> bool: return (c - door).length() < 6.0), tag + " the guard cannot get near door %s" % direction)
+				if enemy.type == Run.EnemyType.BOSS or enemy.id == "spider_reaper":
 					var big := _reach(d, enemy.radius)
 					_check(big.size() > layout.floor_cells * 0.35, tag + " boss is boxed in: %d of %d" % [big.size(), layout.floor_cells])
 			_check(d.rooms[i].obstacles.size() + d.rooms[i].eggs.size() + layout.decor.size() + run.enemies.size() >= layout.floor_cells / 14, tag + " looks empty")

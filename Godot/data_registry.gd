@@ -24,6 +24,7 @@ static var _enemies_by_id: Dictionary = {}
 static var _enemy_scaling: Dictionary = {}
 static var _spawn_pool: Array[int] = []
 static var _boss_variants: Array[Dictionary] = []
+static var _spider_boss := {}
 
 static var _themes: Array[Dictionary] = []
 static var _themes_by_id: Dictionary = {}
@@ -718,7 +719,41 @@ static func _check_spiders() -> void:
 				_errors.append("%s references unknown ailment '%s'" % [at, id])
 
 
+## 葬刀蛛的打法；招式时间表另在 spider_boss.json
+static func spider_boss() -> Dictionary:
+	if _spider_boss.is_empty():
+		_spider_boss = _read_json("spider_boss.json")
+	return _spider_boss
+
+
+static func _make_reaper(id: String, raw: Dictionary) -> Dictionary:
+	var out := {"scale": 3.4, "hurt_radius": 44.0, "depth": 0.46, "near": 100.0, "rage_at": 0.5, "rage_pace": 1.0, "rage_cooldown": 1.0, "ailment": "", "heavy_stab": 1.0,
+		"sidestep": 100.0, "leap_short": 60.0, "leap_most": 400.0, "warn": "#ffffff", "hot": "#ff0000", "sounds": {}}
+	out.merge(raw, true)
+	out.warn = Color(str(out.warn))
+	out.hot = Color(str(out.hot))
+	out.attacks = []
+	if out.scale <= 0.0 or out.depth <= 0.0:
+		_errors.append("Enemy '%s' reaper needs a positive scale and depth" % id)
+	if out.ailment != "" and not _ailments.has(out.ailment):
+		_errors.append("Enemy '%s' references unknown ailment '%s'" % [id, out.ailment])
+	for source: Dictionary in raw.get("attacks", []):
+		var attack := {"act": "", "range": [0.0, 0.0], "weight": 1.0, "cooldown": 1.0, "rest": 0.0, "damage": 1.0, "rage": false}
+		attack.merge(source, true)
+		var needs: Array = {"thrust_sweep": ["thrust_sweep_L", "thrust_sweep_R"], "grab_thrust": ["grab_thrust", "grab_hit", "grab_miss"]}.get(attack.act, [attack.act])
+		for act: String in needs:
+			if not spider_boss().get("moves", {}).has(act):
+				_errors.append("Enemy '%s' has unknown reaper move '%s'" % [id, act])
+		if attack.range.size() != 2 or attack.range[1] <= attack.range[0]:
+			_errors.append("Enemy '%s' attack '%s' needs a range [near, far]" % [id, attack.act])
+		out.attacks.append(attack)
+	if out.attacks.is_empty():
+		_errors.append("Enemy '%s' uses ai 'reaper' but has no reaper attacks" % id)
+	return out
+
+
 static func _load_enemies() -> void:
+	_spider_boss = {}
 	_enemies.clear()
 	_enemies_by_id.clear()
 	_spawn_pool.clear()
@@ -762,6 +797,7 @@ static func _load_enemies() -> void:
 			"draft": bool(raw.get("draft", false)),
 			"death_time": float(raw.get("death_time", 0.45)),
 			"weapons": raw.get("weapons", []),
+			"elite": bool(raw.get("elite", false)),                   # 屏幕下方显示大血条
 			"spawn_cost": float(raw.get("spawn_cost", 1.0)),          # 占房间几个刷怪名额
 		}
 		if entry["spawn_cost"] <= 0.0:
@@ -771,6 +807,8 @@ static func _load_enemies() -> void:
 				entry["spider"] = _make_spider(raw["spider"])
 			else:
 				_errors.append("Enemy '%s' uses ai 'spider' but has no spider block" % id)
+		if entry["ai"] == "reaper":
+			entry["reaper"] = _make_reaper(id, raw.get("reaper", {}))
 		if not _materials_by_id.has(entry["hit_material"]):
 			_errors.append("Enemy '%s' references unknown hit_material '%s'" % [id, entry["hit_material"]])
 		if raw.has("front"):
@@ -954,8 +992,16 @@ static func _check_floor_rules(id: String, raw: Array) -> Array:
 			"specials": specials,
 			"spawn_budget": _check_spawn_budget(id, rule.get("spawn_budget", [])),
 			"spawns": _check_spawns(id, rule.get("spawns", [])),
+			"guard": _check_guard(id, str(rule.get("guard", ""))),
 		})
 	return out
+
+
+static func _check_guard(id: String, enemy: String) -> String:
+	if enemy.is_empty() or (_enemies_by_id.has(enemy) and not _enemies[_enemies_by_id[enemy]]["draft"]):
+		return enemy
+	_errors.append("Theme '%s' floor_rules guard needs a known enemy: '%s'" % [id, enemy])
+	return ""
 
 
 static func _check_spawns(id: String, raw: Array) -> Array:

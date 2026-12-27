@@ -1,0 +1,16 @@
+[remap]
+
+importer="spine.atlas"
+type="SpineAtlasResource"
+uid="uid://dy05ihf17tp7c"
+path="res://.godot/imported/spider_boss.atlas-38e652aaf6ba17140d9f5e6144b005a7.spatlas"
+
+[deps]
+
+source_file="res://spiders2d/reaper/spider_boss.atlas"
+dest_files=["res://.godot/imported/spider_boss.atlas-38e652aaf6ba17140d9f5e6144b005a7.spatlas"]
+
+[params]
+
+normal_map_prefix="n"
+specular_map_prefix="s"

@@ -1019,14 +1019,16 @@ func _draw_hud() -> void:
 	_draw_enemy_arrows()
 	_draw_shop_hint()
 	for enemy in run.enemies:
-		if enemy.type == Run.EnemyType.BOSS and enemy.hp > 0.0:
+		if (enemy.type == Run.EnemyType.BOSS or Data.enemy(enemy.type).elite) and enemy.hp > 0.0:
 			var boss_bar := Rect2(279, 508, 402, 10)
 			hud.draw_rect(boss_bar.grow(2), INK)
 			hud.draw_rect(boss_bar, EDGE)
 			boss_bar.size.x *= enemy.hp / enemy.max_hp
 			hud.draw_rect(boss_bar, Color("#d97683"))
 			if not enemy.display_name.is_empty():
-				_center(enemy.display_name, Vector2(480, 504), 16, TEXT)
+				var wide := font.get_string_size(enemy.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 16.0
+				hud.draw_rect(Rect2(480.0 - wide * 0.5, 488, wide, 18), Color(INK, 0.6))     # 门口的蛛网、火光很亮，垫一层才看得清
+				_center(enemy.display_name, Vector2(480, 502), 16, TEXT)
 			break
 	if run.banner_time > 0.0:
 		_panel(Rect2(366, 88, 228, 35))
