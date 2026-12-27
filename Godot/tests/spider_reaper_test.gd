@@ -178,8 +178,55 @@ func _go() -> void:
 	var back := Run.Enemy.from_save_dict(boss.to_save_dict())
 	_check(back.act == "" and back.phase == 0 and back.raged, "读档后状态不对")
 	_guards_first_floor()
+	_hitzones()
 	print("葬刀蛛规则：%d 项，失败 %d" % [checks, failed])
 	quit(1 if failed else 0)
+
+
+## 分部位肉质与碰撞材质：镰刀臂 0.05/metal，腿 0.15/metal，头 0.6/chitin，腹 1.3/chitin
+func _hitzones() -> void:
+	var run := _arena(Vector2.ZERO, 0)
+	var boss: Run.Enemy = run.enemies[0]
+	var spec := ReaperAi.spec_of(boss)
+	var by_id := {}
+	for z: Dictionary in spec.hitzones:
+		by_id[z.id] = z
+	_check(by_id.has("arm") and is_equal_approx(float(by_id.arm.multiplier), 0.05) and by_id.arm.material == "metal", "镰刀臂配置不对")
+	_check(by_id.has("leg") and is_equal_approx(float(by_id.leg.multiplier), 0.15) and by_id.leg.material == "metal", "蜘蛛腿配置不对")
+	_check(by_id.has("head") and is_equal_approx(float(by_id.head.multiplier), 0.6) and by_id.head.material == "chitin", "头部配置不对")
+	_check(by_id.has("abdomen") and is_equal_approx(float(by_id.abdomen.multiplier), 1.3) and by_id.abdomen.material == "flesh", "腹部配置不对")
+	# 挥砍四部位：朝东 idle 时直接取 shade.json 的关节位置校验
+	var s := float(spec.scale)
+	var arm_pt: Vector2 = boss.pos + ReaperAi.to_map(Vector2(35.1, 18.9) * s, spec)
+	var leg_pt: Vector2 = boss.pos + ReaperAi.to_map(Vector2(-5.0, 27.5) * s, spec)
+	var head_pt: Vector2 = boss.pos + ReaperAi.to_map(Vector2(5.0, 0.0) * s, spec)
+	var abd_pt: Vector2 = boss.pos + ReaperAi.to_map(Vector2(-10.1, 0.8) * s, spec)
+	var hz_arm := ReaperAi.hit_in_arc(boss, arm_pt + Vector2(35, 0), PI, 60.0, deg_to_rad(50.0))
+	var hz_leg := ReaperAi.hit_in_arc(boss, leg_pt + Vector2(0, 35), -PI * 0.5, 60.0, deg_to_rad(50.0))
+	var hz_head := ReaperAi.hit_in_arc(boss, head_pt + Vector2(20, 0), PI, 35.0, deg_to_rad(45.0))
+	var hz_abd := ReaperAi.hit_in_arc(boss, abd_pt + Vector2(-45, 0), 0.0, 60.0, deg_to_rad(50.0))
+	_check(hz_arm.get("id", "") == "arm", "挥砍镰刀尖应命中镰刀臂，实际 %s" % str(hz_arm))
+	_check(hz_leg.get("id", "") == "leg", "挥砍外侧腿应命中蜘蛛腿，实际 %s" % str(hz_leg))
+	_check(hz_head.get("id", "") == "head", "贴脸砍正前应命中头部，实际 %s" % str(hz_head))
+	_check(hz_abd.get("id", "") == "abdomen", "绕后砍背后应命中腹部，实际 %s" % str(hz_abd))
+	# 影袭与剑气命中
+	var seg_leg := ReaperAi.hit_on_segment(boss, leg_pt + Vector2(-30, 18), leg_pt + Vector2(30, 18), 12.0)
+	var seg_abd := ReaperAi.hit_on_segment(boss, abd_pt + Vector2(-80, 0), abd_pt, 12.0)
+	_check(seg_leg.get("id", "") == "leg", "影袭掠过腿应命中蜘蛛腿，实际 %s" % str(seg_leg))
+	_check(seg_abd.get("id", "") == "abdomen", "影袭从背后刺入应命中腹部，实际 %s" % str(seg_abd))
+	var poly := PackedVector2Array([leg_pt + Vector2(-12, 16), leg_pt + Vector2(12, 16), leg_pt + Vector2(12, -16), leg_pt + Vector2(-12, -16)])
+	var wave_leg := ReaperAi.hit_in_polygons(boss, [poly], leg_pt + Vector2(0, 40))
+	_check(wave_leg.get("id", "") == "leg", "剑气扫到腿应命中蜘蛛腿，实际 %s" % str(wave_leg))
+	# 伤害倍率与 material_hit 绑定
+	var got_mats: Array[String] = []
+	run.material_hit.connect(func(_t, _p, _d, mat_id: String, _stop: bool) -> void: got_mats.append(mat_id))
+	var expected := [[hz_arm, 0.05, "metal"], [hz_leg, 0.15, "metal"], [hz_head, 0.6, "chitin"], [hz_abd, 1.3, "flesh"]]
+	for item in expected:
+		var before := boss.hp
+		got_mats.clear()
+		run.damage_enemy(boss, 100.0, Vector2.RIGHT, false, false, true, item[0])
+		_check(is_equal_approx(before - boss.hp, 100.0 * float(item[1])), "%s 倍率伤害应为 %.1f，实际 %.2f" % [item[0].id, 100.0 * float(item[1]), before - boss.hp])
+		_check(got_mats == [item[2]], "%s 材质信号应为 %s，实际 %s" % [item[0].id, item[2], str(got_mats)])
 
 
 ## 正常流程里它守在蛛巢第 1 层的下层之门：那间只有它，打死才开门；第 2、3 层没有

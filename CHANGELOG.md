@@ -1,5 +1,21 @@
 # 开发记录
 
+## 2026-12-27 葬刀蛛 Boss 接入分部位肉质与碰撞材质绑定（腿/镰刀臂金属）
+
+- **原因**：让葬刀蛛的蜘蛛腿和镰刀臂改为金属硬部位并绑定现有碰撞材质系统（`materials.json` + `material_hit`），同时实现分部位伤害倍率；给所有血肉材质（`flesh`、`dead_flesh`）关掉火花；并将甲壳类（`chitin`）血色改为红血（与 `flesh` 同色）。
+- **材质火花开关与血色**（`Godot/data/materials.json`、`Godot/data_registry.gd`、`Godot/combat_feedback.gd`）：新增可选字段 `spark`（默认 `true`）；`flesh` 和 `dead_flesh` 设为 `false`，全游戏所有血肉/死肉敌人命中后只飙血不出火花。`chitin` 的 `blood_color` / `blood_dark_color` / `blood_drop_color` 由绿（`#6bc47d` / `#2b5e43` / `#52a866`）改为红血（`#e3314c` / `#8c1631` / `#c62643`）。`CombatFeedback.Impact` 保存 `spark`，`draw_impacts()`、`on_material_hit()` 和 `advance()` 按 `spark` / `blood` 独立判断存留与绘制。
+- **配置**（`Godot/data/enemies.json` 的 `spider_reaper.reaper.hitzones`、`Godot/data_registry.gd`）：新增可选 `hitzones` 配置块，由 `DataRegistry._make_reaper()` 解析校验，并新增 `DataRegistry.reaper_shade()` 懒加载缓存 `spiders2d/reaper/shade.json`（无需 Spine 运行库）。
+  - `arm`（两条镰刀臂，关节组 `[6, 7]`）：`metal`（只出火花不出血），伤害倍率 `0.05`
+  - `leg`（六条蜘蛛腿，关节组 `[0..5]`）：`metal`（只出火花不出血），伤害倍率 `0.15`
+  - `head`（头部，点 `33`）：`chitin`（出血 + 火花），伤害倍率 `0.6`
+  - `abdomen`（腹部，点 `32`）：`flesh`（只飙血不出火花，可吸血），伤害倍率 `1.3`
+- **判定与结算**（`Godot/spiders2d/reaper_ai.gd`、`Godot/run.gd`）：新增 `has_hitzones`、`hit_in_arc`、`hit_on_segment`、`hit_in_polygons`，按带符号表面距离选出最先吃刀/最深入的部位；近战挥砍、幻影挥砍、剑气、影袭与幻影影袭五个入口全部接入，将命中的部位传入 `damage_enemy(..., hitzone)`。
+  - 命中金属部位（腿/镰刀臂）通过 `material_hit` 发送 `"metal"`，触发金属音效（`hit-metal-*.ogg`）、金色火花、硬甲顿帧，且不流血、不吸血、不触发血怒回血；命中头部发送 `"chitin"`（红血 + 火花）；命中腹部发送 `"flesh"`（红血、无火花、可吸血）。
+  - 飘字区分：倍率 `> 1.0` 用 `KHAKI`，`< 0.5` 用浅灰，`< 1.0` 时保留一位小数以免低倍率刮痧显示 `0`。
+  - 未传 `hitzone` 的直接 `damage_enemy` 调用与普通敌人保持原行为不变；`reaper.sounds.clash` 原先已绑定 `light_metal`。
+- **文档与测试**：更新 `Godot/data/README.md` 补充 `spark` 与 `hitzones` 字段说明；`tests/spider_reaper_test.gd` 新增 `_hitzones()` 校验四部位配置、挥砍/影袭/剑气命中、倍率伤害与 `material_hit` 信号；`tests/data_system_test.gd` 新增 `spark`/`blood` 组合及 `CombatFeedback` 实际播放金属受击音校验。
+- **合并与验证**：已快进合并 `origin/master`（`fc7fceb`，攻击令牌 + 八向剑气 v4），`Godot/run.gd` 自动合并成功，`CHANGELOG.md` 顶部冲突已同时保留两边记录；`spider_reaper_test.gd`（151 项，0 失败）、`attack_token_test.gd`（PASS）与 `data_system_test.gd`（PASS）全部通过；真人听感与真机/实景打击手感待试玩确认。
+
 ## 2026-12-27 合并剑气 v4（八向 2D「月牙·流光」图集 + 硬材质消散 + 屏幕方向补偿），重构 v1.94（versionCode 95）
 
 - **来源**：上一会话在临时副本 `.work_sword_qi_dbl/ingame/Godot`（基于 `d7e35de`）做的整套剑气改造，此前从未进正式仓库。本轮以 `d7e35de` 为 base、当前 `3fdcc6b`+攻击令牌为 ours、临时副本为 theirs 做三方合并，落在 `battlefield.gd`、`run.gd`、`Main.gd`、`cavern/cavern.gd` 四个文件；只有 `battlefield.gd` `_ready()` 一处冲突（新到的 `reapers` 节点与剑气三层槽位并留，前层槽仍排在 `_over` 之前）。

@@ -25,6 +25,7 @@ static var _enemy_scaling: Dictionary = {}
 static var _spawn_pool: Array[int] = []
 static var _boss_variants: Array[Dictionary] = []
 static var _spider_boss := {}
+static var _reaper_shade := {}
 
 static var _themes: Array[Dictionary] = []
 static var _themes_by_id: Dictionary = {}
@@ -726,6 +727,15 @@ static func spider_boss() -> Dictionary:
 	return _spider_boss
 
 
+## 葬刀蛛每帧的三维关节点（与影子共用，主线程懒加载缓存，无需 Spine 运行库）
+static func reaper_shade() -> Dictionary:
+	if _reaper_shade.is_empty():
+		var text := FileAccess.get_file_as_string("res://spiders2d/reaper/shade.json")
+		var parsed: Variant = JSON.parse_string(text)
+		_reaper_shade = parsed if parsed is Dictionary else {}
+	return _reaper_shade
+
+
 static func _make_reaper(id: String, raw: Dictionary) -> Dictionary:
 	var out := {"scale": 3.4, "hurt_radius": 44.0, "depth": 0.46, "near": 100.0, "rage_at": 0.5, "rage_pace": 1.0, "rage_cooldown": 1.0, "ailment": "", "heavy_stab": 1.0,
 		"sidestep": 100.0, "leap_short": 60.0, "leap_most": 400.0, "warn": "#ffffff", "hot": "#ff0000", "sounds": {}}
@@ -733,10 +743,42 @@ static func _make_reaper(id: String, raw: Dictionary) -> Dictionary:
 	out.warn = Color(str(out.warn))
 	out.hot = Color(str(out.hot))
 	out.attacks = []
+	out.hitzones = []
 	if out.scale <= 0.0 or out.depth <= 0.0:
 		_errors.append("Enemy '%s' reaper needs a positive scale and depth" % id)
 	if out.ailment != "" and not _ailments.has(out.ailment):
 		_errors.append("Enemy '%s' references unknown ailment '%s'" % [id, out.ailment])
+	for source: Dictionary in raw.get("hitzones", []):
+		var zone := {
+			"id": str(source.get("id", "")),
+			"name": str(source.get("name", source.get("id", ""))),
+			"shape": str(source.get("shape", "")),
+			"material": str(source.get("material", "")),
+			"multiplier": float(source.get("multiplier", 1.0)),
+			"radius": float(source.get("radius", 0.0)),
+		}
+		if zone.id.is_empty():
+			_errors.append("Enemy '%s' reaper hitzone missing id" % id)
+		if not _materials_by_id.has(zone.material):
+			_errors.append("Enemy '%s' reaper hitzone '%s' references unknown material '%s'" % [id, zone.id, zone.material])
+		if zone.multiplier < 0.0:
+			_errors.append("Enemy '%s' reaper hitzone '%s' multiplier must be non-negative" % [id, zone.id])
+		if zone.radius <= 0.0:
+			_errors.append("Enemy '%s' reaper hitzone '%s' radius must be positive" % [id, zone.id])
+		if zone.shape == "point":
+			zone["point"] = int(source.get("point", -1))
+			if zone["point"] < 0:
+				_errors.append("Enemy '%s' reaper hitzone '%s' needs a non-negative point index" % [id, zone.id])
+		elif zone.shape == "capsules":
+			var groups: Array[int] = []
+			for g in source.get("groups", []):
+				groups.append(int(g))
+			if groups.is_empty() or groups.any(func(g: int) -> bool: return g < 0):
+				_errors.append("Enemy '%s' reaper hitzone '%s' needs valid limb groups" % [id, zone.id])
+			zone["groups"] = groups
+		else:
+			_errors.append("Enemy '%s' reaper hitzone '%s' has unknown shape '%s'" % [id, zone.id, zone.shape])
+		out.hitzones.append(zone)
 	for source: Dictionary in raw.get("attacks", []):
 		var attack := {"act": "", "range": [0.0, 0.0], "weight": 1.0, "cooldown": 1.0, "rest": 0.0, "damage": 1.0, "rage": false}
 		attack.merge(source, true)
@@ -1077,6 +1119,7 @@ static func _load_materials() -> void:
 			"armored": bool(raw.get("armored", false)),
 			"stop_duration": float(raw.get("stop_duration", -1.0)),
 			"shake_scale": float(raw.get("shake_scale", 1.0)),
+			"spark": bool(raw.get("spark", true)),
 			"spark_scale": float(raw.get("spark_scale", 0.90)),
 			"spark_color": Color.from_string(str(raw.get("spark_color", "#f5a52a")), Color("#f5a52a")),
 			"spark_core_color": Color.from_string(str(raw.get("spark_core_color", "#fff4bd")), Color("#fff4bd")),

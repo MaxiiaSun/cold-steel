@@ -2053,9 +2053,16 @@ func _phantom_blink_strike(snap: Dictionary) -> void:
 	for enemy in enemies:
 		if enemy.hp <= 0.0:
 			continue
-		if _segment_distance(enemy.pos, path_from, to) <= _hurt_radius(enemy) + 18.0:
+		var hitzone: Dictionary = {}
+		var touched := false
+		if ReaperAi.has_hitzones(enemy):
+			hitzone = ReaperAi.hit_on_segment(enemy, path_from, to, 18.0)
+			touched = not hitzone.is_empty()
+		else:
+			touched = _segment_distance(enemy.pos, path_from, to) <= _hurt_radius(enemy) + 18.0
+		if touched:
 			_phantom_dealing_damage = true
-			damage_enemy(enemy, phantom_dmg, path_dir * 70.0, false, false)
+			damage_enemy(enemy, phantom_dmg, path_dir * 70.0, false, false, true, hitzone)
 			_phantom_dealing_damage = false
 			struck = true
 			phantom_pulse = 1.0
@@ -2140,13 +2147,18 @@ func _apply_phantom_snapshot(snap: Dictionary) -> void:
 		for enemy in enemies:
 			if enemy.hp <= 0.0 or enemy in phantom_swing.hits:
 				continue
-			if not _in_phantom_swing(origin, enemy.pos, _hurt_radius(enemy), reach, half_arc, arc_offset):
+			var hitzone: Dictionary = {}
+			if ReaperAi.has_hitzones(enemy):
+				hitzone = ReaperAi.hit_in_arc(enemy, origin, phantom_swing.angle, reach, half_arc, arc_offset)
+				if hitzone.is_empty():
+					continue
+			elif not _in_phantom_swing(origin, enemy.pos, _hurt_radius(enemy), reach, half_arc, arc_offset):
 				continue
 			phantom_swing.hits.append(enemy)
 			var crit := rng.randf() < float(snap.crit)
 			var damage: float = float(move.damage) * float(snap.damage_mult) * PHANTOM_DAMAGE_SCALE * (2.0 if crit else 1.0)
 			_phantom_dealing_damage = true
-			damage_enemy(enemy, damage, origin.direction_to(enemy.pos) * float(move.push), crit, true)
+			damage_enemy(enemy, damage, origin.direction_to(enemy.pos) * float(move.push), crit, true, true, hitzone)
 			_phantom_dealing_damage = false
 			phantom_pulse = 1.0
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
@@ -2316,13 +2328,19 @@ func update_swing(dt: float) -> void:
 			if bullet.life > 0.0 and _in_swing(bullet.pos, 6.0, reach, half_arc, arc_offset):
 				bullet.life = 0
 		for enemy in enemies:
-			if enemy.hp <= 0.0 or enemy in swing.hits \
-					or not _in_swing(enemy.pos, _hurt_radius(enemy), reach, half_arc, arc_offset):
+			if enemy.hp <= 0.0 or enemy in swing.hits:
+				continue
+			var hitzone: Dictionary = {}
+			if ReaperAi.has_hitzones(enemy):
+				hitzone = ReaperAi.hit_in_arc(enemy, player.pos, swing.angle, reach, half_arc, arc_offset)
+				if hitzone.is_empty():
+					continue
+			elif not _in_swing(enemy.pos, _hurt_radius(enemy), reach, half_arc, arc_offset):
 				continue
 			swing.hits.append(enemy)
 			var crit := rng.randf() < player.crit
 			var damage: float = move.damage * _damage_multiplier() * (2.0 if crit else 1.0)
-			damage_enemy(enemy, damage, player.pos.direction_to(enemy.pos) * move.push, crit, true)
+			damage_enemy(enemy, damage, player.pos.direction_to(enemy.pos) * move.push, crit, true, true, hitzone)
 		for egg: Dungeon.Egg in dungeon.rooms[dungeon.index].eggs:
 			if egg.broken or egg in swing.egg_hits or not _in_swing(egg.pos, egg.radius, reach, half_arc, arc_offset):
 				continue
@@ -2521,9 +2539,16 @@ func _blink_strike() -> void:
 	for enemy in enemies:
 		if enemy.hp <= 0.0:
 			continue
-		if _segment_distance(enemy.pos, path_from, to) <= _hurt_radius(enemy) + 18.0:
+		var hitzone: Dictionary = {}
+		var touched := false
+		if ReaperAi.has_hitzones(enemy):
+			hitzone = ReaperAi.hit_on_segment(enemy, path_from, to, 18.0)
+			touched = not hitzone.is_empty()
+		else:
+			touched = _segment_distance(enemy.pos, path_from, to) <= _hurt_radius(enemy) + 18.0
+		if touched:
 			var was_alive: bool = enemy.hp > 0.0
-			damage_enemy(enemy, 30.0 * _damage_multiplier(), path_dir * 70.0, false)
+			damage_enemy(enemy, 30.0 * _damage_multiplier(), path_dir * 70.0, false, false, true, hitzone)
 			struck = true
 			if was_alive and enemy.hp <= 0.0:
 				killed += 1
@@ -2924,18 +2949,23 @@ func update_waves(dt: float) -> void:
 		for enemy in enemies:
 			if enemy.hp <= 0.0 or enemy in wave.hits:
 				continue
-			var hurt_radius := _hurt_radius(enemy)
+			var hitzone: Dictionary = {}
 			var touched := false
-			for poly in sweep:
-				if _arc_polygon_touches_circle(poly, enemy.pos, hurt_radius):
-					touched = true
-					break
+			if ReaperAi.has_hitzones(enemy):
+				hitzone = ReaperAi.hit_in_polygons(enemy, sweep, prev_pos)
+				touched = not hitzone.is_empty()
+			else:
+				var hurt_radius := _hurt_radius(enemy)
+				for poly in sweep:
+					if _arc_polygon_touches_circle(poly, enemy.pos, hurt_radius):
+						touched = true
+						break
 			if not touched:
 				continue
 			wave.hits.append(enemy)
 			var allow_stop: bool = not wave.hit_stopped
 			wave.hit_stopped = true
-			damage_enemy(enemy, wave.damage, wave.velocity * 0.35, false, not wave.charged, allow_stop)
+			damage_enemy(enemy, wave.damage, wave.velocity * 0.35, false, not wave.charged, allow_stop, hitzone)
 			if wave.charged and not wave.breath_done and wave.hits.size() >= 3:
 				wave.breath_done = true
 				add_breath(2.0, 0.0)
@@ -3005,10 +3035,15 @@ func _hits_front(enemy: Enemy, direction: Vector2) -> bool:
 
 
 func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_hit := false,
-		apply_hit_stop := true) -> void:
+		apply_hit_stop := true, hitzone: Dictionary = {}) -> void:
 	var def := Data.enemy(enemy.type)
 	var direction := push.normalized()
 	var impact_position := enemy.pos - direction * enemy.radius * 0.65 + Vector2.UP * enemy.radius * 0.35
+	var zone_mult := 1.0
+	if not hitzone.is_empty():
+		zone_mult = float(hitzone.get("multiplier", 1.0))
+		if hitzone.has("impact_pos"):
+			impact_position = hitzone.impact_pos
 	var from_front := _hits_front(enemy, direction)
 	if from_front and def.front.immune and enemy.hp > 0.0 and damage > 0.0:
 		_wake(enemy)
@@ -3025,6 +3060,7 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 				return
 		notice.emit(enemy.pos, def.front.notice, Color.LIGHT_GRAY)
 		return
+	damage *= zone_mult
 	if enemy.hp <= 0.0 or damage <= 0.0:
 		return
 	last_damage_source = "phantom" if _phantom_dealing_damage else "hero"
@@ -3037,6 +3073,8 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 	var mat_id := enemy.hit_material if not enemy.hit_material.is_empty() else str(def.hit_material)
 	if from_front:
 		mat_id = def.front.material
+	elif not hitzone.is_empty():
+		mat_id = str(hitzone.get("material", mat_id))
 	var mat := Data.material(mat_id)
 	if player.buff_time > 0.0 and mat.living:          # 血怒只从活物身上回血
 		player.hp = minf(player.max_hp, player.hp + 0.09)
@@ -3048,7 +3086,9 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 	enemy.knockback = (enemy.knockback + push * push_factor).limit_length(MAX_KNOCKBACK_SPEED * push_factor)
 	enemy_hit.emit(enemy, impact_position, direction, armored)
 	material_hit.emit(enemy, impact_position, direction, mat_id, apply_hit_stop)
-	notice.emit(enemy.pos, str(roundi(damage)), Color.KHAKI if crit else Color.WHITE)
+	var notice_text := ("%.1f" % damage) if damage < 1.0 else str(roundi(damage))
+	var notice_color := Color.KHAKI if crit or zone_mult > 1.0 else (Color(0.75, 0.78, 0.82) if zone_mult < 0.5 else Color.WHITE)
+	notice.emit(enemy.pos, notice_text, notice_color)
 	if enemy.hp > 0.0:
 		return
 	var death_mat := enemy.hit_material if not enemy.hit_material.is_empty() else str(def.hit_material)
