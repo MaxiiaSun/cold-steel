@@ -1725,13 +1725,15 @@ static func _blob_texture() -> GradientTexture2D:
 
 ## 开关每件高物的单独渲染层。hero 和 others 被挡住时整层半透明地盖上去，返回要不要盖；
 ## masked 是 [位置, 半宽]，它们自己在着色器里按这一层挖掉被挡住的部分，见 covers()
-func update_occluders(hero: Vector2, others: Array[Vector2], masked: Array) -> bool:
+## waves 是剑气的位置：只用来把挡住剑气的高物打开（不触发整层半透明 veil）
+func update_occluders(hero: Vector2, others: Array[Vector2], masked: Array, waves: Array[Vector2] = []) -> bool:
 	var veil := false
 	var blocked := false                               # 玩家正站在某件前面时不盖，免得反过来把玩家遮住
 	for t in talls:
 		var hides_hero := _behind(t, hero, 14.0)
 		var hides_other := others.any(func(p: Vector2) -> bool: return _behind(t, p, 14.0))
-		var on: bool = hides_hero or hides_other or masked.any(func(m: Array) -> bool: return _behind(t, m[0], m[1]))
+		var hides_wave := waves.any(func(p: Vector2) -> bool: return _behind(t, p, 30.0))
+		var on: bool = hides_hero or hides_other or hides_wave or masked.any(func(m: Array) -> bool: return _behind(t, m[0], m[1]))
 		veil = veil or hides_hero or hides_other
 		blocked = blocked or (on and _before(t, hero, 22.0))
 		if on != t.on:

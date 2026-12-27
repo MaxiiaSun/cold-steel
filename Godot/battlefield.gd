@@ -136,6 +136,23 @@ const WAVE_OPACITY := 1.0
 const WAVE_ARC_STEPS := 12
 # 剑气离刃后的渐入时长（秒）
 const WAVE_FADE_IN := 0.14
+const QI_COLS := 4
+const QI_ROWS := 2
+# 每帧占用的 30fps tick 数，合计 34 tick ≈ 1.133 s，对齐原剑气 1.15 s
+const QI_FRAME_TICKS := [2.0, 3.0, 4.0, 5.0, 5.0, 5.0, 5.0, 5.0]
+const QI3_CELL := 320.0
+const QI3_FULL_CELL := 640.0
+const QI3_ARC_RADIUS_640 := 193.0   # 2D 八向图集已按旧 3D 烘焙版落位/体量重烘（rebake_align3d.py）：沿用旧 3D 的 193，恢复同一世界尺度
+const QI3_DIR_NAMES := ["E", "SE", "S", "SW", "W", "NW", "N", "NE"]
+const QI3_SHEET_SIZE := Vector2(1280.0, 640.0)          # 320 版 4×2 图集
+const QI3_CELL_UV := Vector2(0.25, 0.5)                 # 一格占图集的 UV 尺寸
+const QI_PIXEL := 2.0                                   # 像素化：1 个像素点 = 2 画布像素（与主角 80→160 一致）
+const QI_SLOT_COUNT := 6                                # 每层最多同时画 6 发剑气
+const QI_DISSIPATE_TIME := 0.10                         # 撞硬材质后的消散时长（与 run.gd 一致）
+const QI_COVER_CUT := 0.94                              # 被高物挡住时挖掉的比例（与实体着色器一致）
+# 阴影动画（八向统一）：F1 短小 → F3 渐长 → F4–F5 最长最清晰 → F6 淡散 → F7 碎片 → F8 消失
+const QI_SHADOW_ALPHA := [0.30, 0.42, 0.54, 0.64, 0.60, 0.40, 0.22, 0.06]
+const QI_SHADOW_SCALE := [0.68, 0.80, 0.92, 1.05, 1.05, 0.95, 0.82, 0.62]
 const FLOOR_COLORS := [Color("#201a2d"), Color("#172421"), Color("#27231e"),
 	Color("#281c1a"), Color("#18232f"), Color("#211b30"), Color("#151d2b")]
 # 每层的铺地节奏（砖宽、砖高），与底图叠在一起形成各自的材质感
@@ -197,6 +214,31 @@ var reapers := ReaperTroop.new()
 ## 大房间的 HD-2D 场景；单屏房间、无渲染环境下为 null
 var cavern: Cavern
 var cavern_hold := 0                  ## 主城刚退出时，等它把视口设置还回来再建洞窟
+var _qi3_cache := {}
+var _qi_sh: Node2D
+var _qi_back_slots: Array = []       ## 后层发光槽：飞得比主角远时用（被主角/敌人/摆件盖住）
+var _qi_front_slots: Array = []      ## 前层发光槽：画在角色之上、高物遮挡层（_over）之下
+var _qi_cover_tex: Texture2D
+
+
+class QiDraw extends Node2D:
+	var bf: Node
+	var shadow_only := false
+	func _draw() -> void:
+		if bf != null and shadow_only:
+			bf._draw_wave_shadows(self)
+
+
+## 剑气发光槽：一槽一份独立 ShaderMaterial（逐帧写 rect/cell/fade 等 uniform），一槽只画一发剑气
+class QiSlot extends Node2D:
+	var bf: Node
+	var mat: ShaderMaterial
+	var state := {}
+	func _draw() -> void:
+		if bf != null and not state.is_empty():
+			bf._draw_wave_sprite(self, mat, state)
+
+
 var view_focus := Vector2.ZERO        ## 镜头对准的地图位置
 var _view_revision := -1
 var _over := Node2D.new()             ## 高物层：半透明地盖在被挡住的角色上
@@ -230,9 +272,22 @@ func _ready() -> void:
 	add_child(spiders)
 	reapers.field = self
 	add_child(reapers)
+	# —— 剑气三层：贴地阴影（垫在所有角色之下）/ 后层发光（被主角、敌人、摆件盖住）/ 前层发光（角色之上、高物遮挡层之下） ——
+	_qi_sh = QiDraw.new()
+	_qi_sh.bf = self
+	_qi_sh.shadow_only = true
+	_qi_sh.show_behind_parent = true                     # 贴地投影画在战场本体（角色/摆件）之前
+	var qi_sh_mat := ShaderMaterial.new()
+	qi_sh_mat.shader = preload("res://shaders/qi_shadow.gdshader")
+	_qi_sh.material = qi_sh_mat
+	add_child(_qi_sh)
+	for i in QI_SLOT_COUNT:
+		_qi_back_slots.append(_new_qi_slot(true))
+	for i in QI_SLOT_COUNT:
+		_qi_front_slots.append(_new_qi_slot(false))
 	_over.visible = false
 	_over.draw.connect(_draw_over)
-	add_child(_over)
+	add_child(_over)                                     # 高物遮挡层：在前后层发光之后 —— 摆件能盖住剑气
 	_front.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_front.visible = false
 	var front_mat := ShaderMaterial.new()
@@ -263,6 +318,9 @@ func _sync_cavern(dt: float) -> void:
 		(_front.material as ShaderMaterial).set_shader_parameter("front", cavern.front_view.get_texture())
 		for mat: ShaderMaterial in [_entity_mat, spiders.over.material]:
 			mat.set_shader_parameter("cover_tex", cavern.over_view.get_texture())
+		_qi_cover_tex = cavern.over_view.get_texture()
+		for mat: ShaderMaterial in _qi_materials(true):
+			mat.set_shader_parameter("cover_tex", _qi_cover_tex)
 		_front.visible = true
 		material = _entity_mat
 		katana.use_parent_material = true
@@ -354,6 +412,20 @@ func to_screen(at: Vector2) -> Vector2:
 		return at
 	return SCREEN_CENTER + (at + position - SCREEN_CENTER) * _near(at)
 
+## 扇形补偿（v4）：HD-2D 径向透视下「世界直线」在屏幕上会沿透视方向扇形偏斜
+## （玩家离消失点越远越明显：正下会向右斜、正上会向左斜）。这里把屏幕上的瞄准方向 aim
+## （8 向罗盘方向，屏幕坐标）换算成世界发射方向：取屏幕直线 S0 + aim*t，经 to_map 逆变换
+## 求世界方向。玩家在屏幕中心（消失点）时补偿角为 0；非 HD-2D（cavern == null）原样返回。
+const FAN_PROBE := 120.0
+func fan_world_dir(origin: Vector2, aim: float) -> Vector2:
+	var aim_v := Vector2.from_angle(aim)
+	if cavern == null:
+		return aim_v
+	var s0 := to_screen(origin)
+	var w1 := to_map(s0 + aim_v * FAN_PROBE)
+	var d := w1 - origin
+	return d.normalized() if d.length_squared() > 1e-8 else aim_v
+
 ## 这个位置的东西在画面上放大几倍：离镜头越近越大
 func _near(at: Vector2) -> float:
 	var far := cavern.distance_px()
@@ -380,7 +452,12 @@ func _refresh_over() -> void:
 			masked.append([enemy.pos, spiders.half_width(enemy)])
 		else:
 			others.append(enemy.pos)
-	var active := cavern.update_occluders(run.player.pos, others, masked)
+	# 剑气也算遮挡物：飞过高物身后时把该高物打开，高物层（over_view）才能盖住剑气
+	var waves: Array[Vector2] = []
+	for wave: Run.Shot in run.waves:
+		if wave.life > 0.0 and wave.dissipate <= 0.0:
+			waves.append(wave.pos)
+	var active := cavern.update_occluders(run.player.pos, others, masked, waves)
 	_over_alpha = move_toward(_over_alpha, OVER_ALPHA if active else 0.0, get_process_delta_time() * 5.0)
 	_over.visible = _over_alpha > 0.0
 	var view := cavern.over_view
@@ -438,8 +515,10 @@ func update_walk_animation(previous_room_revision: int) -> void:
 func refresh(dt: float) -> void:
 	if run.dungeon.rooms.is_empty():
 		drop_cavern()
+		_update_qi_layers()
 		return
 	_sync_cavern(dt)
+	_update_qi_layers()
 	if revision != run.room_revision:
 		revision = run.room_revision
 		messages.clear()
@@ -820,51 +899,186 @@ func _wave_metrics(wave: Run.Shot, pos_override: Variant = null) -> Dictionary:
 	}
 
 
-func _draw_wave(wave: Run.Shot) -> void:
+func _qi3_sheet(branch: int, di: int) -> Texture2D:
+	var variant := "base"
+	if branch == Run.BRANCH_DRAGON:
+		variant = "gold"
+	elif branch != 0:
+		variant = "red"
+	# 图集以原始 PNG 字节存成 .bin（不经导入管线，像素与烘焙产物逐字节一致）；随 export_presets 的 include_filter 打进 PCK
+	var path := "res://assets/fx/qi3d/%s_%s.bin" % [variant, QI3_DIR_NAMES[di]]
+	if not _qi3_cache.has(path):
+		var img := Image.new()
+		var bytes := FileAccess.get_file_as_bytes(path)
+		if bytes.is_empty() or img.load_png_from_buffer(bytes) != OK:
+			push_error("剑气图集读取失败：" + path)
+		else:
+			img.convert(Image.FORMAT_RGBA8)
+			_qi3_cache[path] = ImageTexture.create_from_image(img)
+	if not _qi3_cache.has(path):
+		return null
+	return _qi3_cache[path] as Texture2D
+
+
+func _draw_wave(_wave: Run.Shot) -> void:
+	pass  # 八向图集剑气：改由 _qi_back_slots / _qi_front_slots 两层发光槽按深度前后绘制，见 _update_qi_layers
+
+
+## 剑气用到的全部 ShaderMaterial（cover_tex 要和实体着色器一起指到高物层）
+func _qi_materials(with_shadow := true) -> Array:
+	var out: Array = []
+	if with_shadow and _qi_sh != null and _qi_sh.material is ShaderMaterial:
+		out.append(_qi_sh.material)
+	for slot in _qi_back_slots + _qi_front_slots:
+		out.append((slot as QiSlot).mat)
+	return out
+
+
+## 新建一个发光槽。behind = true 的槽画在战场本体之前（被主角/敌人/摆件盖住）
+func _new_qi_slot(behind: bool) -> QiSlot:
+	var slot := QiSlot.new()
+	slot.bf = self
+	slot.mat = ShaderMaterial.new()
+	slot.mat.shader = preload("res://shaders/qi_glow.gdshader")
+	slot.mat.set_shader_parameter("pixel", QI_PIXEL)
+	slot.material = slot.mat
+	slot.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR      # 4×4 采样点靠线性过滤取平均
+	slot.visible = false
+	if behind:
+		slot.show_behind_parent = true                         # 后层：垫在角色/摆件之下
+	add_child(slot)
+	if not behind and _over != null and _over.get_parent() == self:
+		move_child(slot, _over.get_index())                     # 前层排在 _over 之前：高物遮挡层能盖住它
+	return slot
+
+
+## 每帧把当前剑气按深度分到后层 / 前层槽位
+## 后层：剑气贴地点比主角靠北（飞远了）——主角挡住剑气末端；前层：飞向镜头——剑气压在角色之上
+func _update_qi_layers() -> void:
+	var back: Array = []
+	var front: Array = []
+	for wave: Run.Shot in run.waves:
+		var st := _qi_wave_state(wave)
+		if st.is_empty():
+			continue
+		if bool(st.behind):
+			back.append(st)
+		else:
+			front.append(st)
+	_assign_qi_slots(_qi_back_slots, back)
+	_assign_qi_slots(_qi_front_slots, front)
+	if _qi_sh != null:
+		_qi_sh.queue_redraw()
+
+
+func _assign_qi_slots(slots: Array, states: Array) -> void:
+	for i in slots.size():
+		var slot: QiSlot = slots[i]
+		var st: Dictionary = states[i] if i < states.size() else {}
+		slot.state = st
+		var vis := not st.is_empty()
+		if slot.visible != vis:
+			slot.visible = vis
+		if vis:
+			slot.queue_redraw()
+
+
+## 剑气这一帧的全部绘制参数（发光槽 & 阴影层共用）：帧、方向、像素化栅格、深度前后、高物遮挡
+func _qi_wave_state(wave: Run.Shot) -> Dictionary:
 	var m := _wave_metrics(wave)
 	if m.is_empty():
-		return
+		return {}
 	var age: float = m.age
 	var fade := clampf(wave.life / 0.32, 0.0, 1.0) * float(m.fade_in) * WAVE_OPACITY
+	if wave.dissipate > 0.0:
+		fade *= clampf(wave.dissipate / QI_DISSIPATE_TIME, 0.0, 1.0)       # 撞硬材质：极短消散
 	if fade <= 0.01:
-		return
-	var blood: bool = run.player.branch != 0
-	var tint: Color = wave.color if blood else wave.color.lerp(Color("#2aa8ff"), 0.78)
-	var dir: Vector2 = m.dir
-	var side := dir.orthogonal()
+		return {}
 	var angle: float = m.angle
 	var radius: float = m.radius
-	var span: float = m.span
-	var thickness: float = m.thickness
 	var center: Vector2 = m.center
-	# 外层柔光：加色感靠低透明度亮色叠出来，不画硬描边
-	_blade_petal(center, radius + 5.0, angle, span * 1.04, tint, fade * 0.15, thickness * 1.85, 0.30)
-	_blade_petal(center, radius + 2.0, angle, span * 1.01, tint, fade * 0.22, thickness * 1.35, 0.42)
-	# 主弧后方的两道断续残弧：不参与判定，只做甩尾和层次
-	_blade_petal(center - dir * 13.0 + side * 2.0, radius * 0.86, angle + 0.035,
-		span * 0.68, tint, fade * 0.25, thickness * 0.48, 0.50)
-	_blade_petal(center - dir * 24.0 - side * 3.0, radius * 0.67, angle - 0.04,
-		span * 0.52, tint, fade * 0.17, thickness * 0.34, 0.55)
-	# 主体：电光蓝刀弧，内缘深、外缘亮
-	_blade_petal(center, radius, angle, span, tint, fade * 0.92, thickness, 0.16)
-	# 高亮刀芯：贴着外缘的一道窄白亮弧，对应判定区域的最前缘
-	_blade_petal(center, radius - 0.5, angle, span * 0.90, tint.lerp(Color.WHITE, 0.48),
-		fade * 0.86, thickness * 0.38, 0.72)
-	# 脱离刀弧的碎光：每颗有独立生命周期，边外飘边淡出
-	for i in 5:
-		var cyc := fposmod(age * 1.55 + float(i) * 0.19, 1.0)
-		var t := -span * 0.88 + 1.76 * span * float(i) / 4.0
-		var out := radius + 2.0 + cyc * 24.0
-		var dot := center + Vector2.from_angle(angle + t) * out - dir * (cyc * 6.0)
-		var a := sin(PI * cyc) * fade * 0.62
-		if a > 0.03:
-			draw_circle(dot, 1.2 + 0.8 * sin(PI * cyc), Color(1.0, 1.0, 1.0, a), true, -1.0, true)
-	# 出鞘瞬间的柔边爆点
-	if age < 0.12:
-		var burst := center + dir * radius
-		var strength := 1.0 - age / 0.12
-		draw_circle(burst, 7.0 * strength + 3.0, Color(tint, 0.28 * strength * WAVE_OPACITY), true, -1.0, true)
-		draw_circle(burst, 3.0 * strength + 1.0, Color(1.0, 1.0, 1.0, 0.72 * strength * WAVE_OPACITY), true, -1.0, true)
+	# 按 30fps tick 进度取 8 帧之一
+	var ticks: float = age * wave.max_life * 30.0
+	var frame := 0
+	for i in QI_FRAME_TICKS.size():
+		if ticks >= float(QI_FRAME_TICKS[i]):
+			ticks -= float(QI_FRAME_TICKS[i])
+			frame = i + 1
+	frame = clampi(frame, 0, 7)
+	# 八分象限选图（0°=E，顺时针每 45° 一向），不旋转贴图
+	var di := int(round(fposmod(angle, TAU) / (PI * 0.25))) % 8
+	# HD-2D 下乘 near(wave.pos)，位置走 to_screen（图层的局部坐标与 battlefield 相同）
+	var k := _near(wave.pos) if cavern != null else 1.0
+	var sc := (to_screen(center) - position) if cavern != null else center
+	var size := QI3_FULL_CELL * radius * k / QI3_ARC_RADIUS_640
+	# —— 像素化：目标方块在画布像素里对齐到 2px 栅格 ——
+	var gt := get_global_transform_with_canvas()
+	var corner: Vector2 = gt * (sc - Vector2(size, size) * 0.5)
+	var px_size: float = maxf(QI_PIXEL, roundf(size / QI_PIXEL) * QI_PIXEL)
+	var px_origin: Vector2 = (corner / QI_PIXEL).round() * QI_PIXEL
+	var local_origin: Vector2 = gt.affine_inverse() * px_origin
+	# —— 深度：用剑气本体位置（判定中心）的地图 y 与主角脚底比 ——
+	#    朝上 / 斜上（N / NW / NE）：剑气飞到主角身后，主角遮住剑气末端；
+	#    朝下 / 横向（S / SE / SW / E / W）：剑气压在主角之前
+	var dirv := Vector2.from_angle(angle)
+	var ground: Vector2 = sc + dirv * (size * 0.04) + Vector2(0.0, size * 0.27)
+	var behind: bool = float(wave.pos.y) < float(run.player.pos.y) - 4.0
+	# —— 高物遮挡：剑气的贴地点站在摆件身后时，按高物层把被挡的像素挖掉 ——
+	var cut := 0.0
+	if cavern != null and cavern.covers(wave.pos, radius * 1.2):
+		cut = QI_COVER_CUT
+	return {
+		"fade": fade, "angle": angle, "frame": frame, "di": di, "k": k, "sc": sc, "size": size, "radius": radius,
+		"behind": behind, "cut": cut,
+		"origin": local_origin, "px_origin": px_origin, "px_size": px_size,
+		"cell_origin": Vector2(float(frame % QI_COLS), float(frame / QI_COLS)) * QI3_CELL_UV,
+	}
+
+
+## 发光槽绘制：图集一格（320）+ 着色器做像素块采样 / 高物遮挡 / 渐隐
+func _draw_wave_sprite(c: CanvasItem, mat: ShaderMaterial, st: Dictionary) -> void:
+	var sheet := _qi3_sheet(run.player.branch, int(st.di))
+	if sheet == null:
+		return
+	mat.set_shader_parameter("rect_origin", st.px_origin)
+	mat.set_shader_parameter("rect_size", float(st.px_size))
+	mat.set_shader_parameter("cell_origin", st.cell_origin)
+	mat.set_shader_parameter("cell_size", QI3_CELL_UV)
+	mat.set_shader_parameter("fade", float(st.fade))
+	mat.set_shader_parameter("cover_cut", float(st.cut))
+	var ss: float = st.px_size
+	var region := Rect2(st.cell_origin * QI3_SHEET_SIZE, Vector2(QI3_CELL, QI3_CELL))
+	c.draw_texture_rect_region(sheet, Rect2(st.origin, Vector2(ss, ss)), region, Color.WHITE)
+
+
+## 阴影动画层：随帧变化的贴地柔和投影（F1 短小 → F4–F5 最长最清晰 → F6 淡散 → F8 消失）；被高物挡住的部分由着色器挖掉
+func _draw_wave_shadows(c: CanvasItem) -> void:
+	for wave: Run.Shot in run.waves:
+		var st := _qi_wave_state(wave)
+		if st.is_empty():
+			continue
+		var frame: int = st.frame
+		var fade: float = st.fade
+		var size: float = st.size
+		var sc: Vector2 = st.sc
+		var sh_a := float(QI_SHADOW_ALPHA[frame])
+		if sh_a <= 0.005:
+			continue
+		var grow := float(QI_SHADOW_SCALE[frame])
+		var dirv := Vector2.from_angle(float(st.angle))
+		# 阴影落点：月牙正下方偏尾焰一侧；24° 俯角 → 椭圆 (rx : ry ≈ 3.4 : 1)
+		var sh_c := sc + dirv * (size * 0.04) + Vector2(0.0, size * 0.27)
+		var rx := size * 0.40 * grow
+		var ry := size * 0.115 * grow
+		for ring in 9:
+			var tt := 1.0 - float(ring) / 9.0
+			var rr := 0.34 + 0.66 * tt
+			var a := sh_a * (0.08 + 0.20 * tt) * fade
+			var pts := PackedVector2Array()
+			for i in 32:
+				var ang := TAU * float(i) / 32.0
+				pts.append(sh_c + Vector2(cos(ang) * rx * rr, sin(ang) * ry * rr))
+			c.draw_colored_polygon(pts, Color(0.015, 0.022, 0.036, a))
 
 
 func _blade_petal(center: Vector2, radius: float, angle: float, span: float,

@@ -43,6 +43,9 @@ const BREATH_THRESHOLD := 60.0
 const WAVE_RELEASE_PROGRESS := 0.4487
 # 剑气刀弧分段数，必须与 battlefield.gd 的 WAVE_ARC_STEPS 一致（绘制与判定共用几何）
 const WAVE_ARC_STEPS := 12
+const QI_DISSIPATE_TIME := 0.10          # 撞硬材质后的消散时长（与 battlefield.gd 一致：停在原地 3 tick 淡出）
+const WAVE_HARD_RADIUS_SCALE := 1.30     # 撞硬材质的判定半径 = 判定半径 × 1.30（贴图亮核最前端约在 1.3R 处）
+const HARD_FIXTURE_MATERIALS := ["metal", "stone", "bone", "wood", "crystal", "light_metal", "shield"]
 ## 手机端靠近商品后攻击键变为「购买」按钮；判定半径与地面商品图标大小匹配
 const SHOP_BUY_RADIUS := 46.0
 # 满蓄放出的居合斩沿用 v1.67 的独立判定时长（不跟随普攻第三式 2.03 秒的完整收招节奏）
@@ -64,6 +67,12 @@ const DEMON_PURSUIT_RANGE := 220.0
 const DEMON_PURSUIT_HALF_ARC_DEG := 55.0
 const DEMON_PURSUIT_SPEED := 620.0
 const DEMON_PURSUIT_STOP_PAD := 18.0
+# 怪物攻击令牌：限制同时出手的近战/远程怪物数量；每个新房间首次踏入时累计，满 5 间随机加一枚
+const ATTACK_TOKEN_MELEE := "melee"
+const ATTACK_TOKEN_RANGED := "ranged"
+const ATTACK_TOKEN_START_MELEE := 2
+const ATTACK_TOKEN_START_RANGED := 1
+const ATTACK_TOKEN_ROOM_STEP := 5
 
 class Player:
 	var pos := Dungeon.START
@@ -419,6 +428,8 @@ class Enemy:
 	var guard_broken := false
 	var block_flash := 0.0           ## 刚挡住一下，画面播格挡
 	var attack_time := 0.0
+	var attack_token_kind := ""      ## 正在占用的攻击令牌类型（melee/ranged）；空表示未持有
+	var token_hold := 0.0            ## 瞬发型攻击（接触/施法/齐射）占用令牌的剩余秒数
 	var pounce_time := 2.6
 	var slam_time := 0.0
 	var pounce_stuck := false
@@ -474,6 +485,8 @@ class Enemy:
 			"block_time": block_time,
 			"guard_broken": guard_broken,
 			"attack_time": attack_time,
+			"attack_token_kind": attack_token_kind,
+			"token_hold": token_hold,
 			"pounce_time": pounce_time,
 			"slam_time": slam_time,
 			"pounce_stuck": pounce_stuck,
@@ -534,6 +547,8 @@ class Enemy:
 		enemy.block_time = float(data.get("block_time", 0.0))
 		enemy.guard_broken = bool(data.get("guard_broken", false))
 		enemy.attack_time = float(data.get("attack_time", 0.0))
+		enemy.attack_token_kind = str(data.get("attack_token_kind", ""))
+		enemy.token_hold = maxf(0.0, float(data.get("token_hold", 0.0)))
 		enemy.pounce_time = float(data.get("pounce_time", 2.6))
 		enemy.slam_time = float(data.get("slam_time", 0.0))
 		enemy.pounce_stuck = bool(data.get("pounce_stuck", false))
@@ -577,6 +592,7 @@ class Shot:
 	var shooter := ""                ## 哪种蜘蛛吐的（怪物 id），空的是普通弹
 	var attack := 0                  ## 它的第几招
 	var age := 0.0
+	var dissipate := 0.0             ## 撞上硬材质后的剩余消散时间（>0 时停在原地淡出，不再飞行/结算）
 
 	func to_save_dict(enemy_list: Array[Enemy], egg_list: Array[Dungeon.Egg]) -> Dictionary:
 		var hit_idx: Array[int] = []
@@ -595,6 +611,7 @@ class Shot:
 			"breath_done": breath_done,
 			"hit_stopped": hit_stopped,
 			"pos": [pos.x, pos.y],
+			"dissipate": dissipate,
 			"velocity": [velocity.x, velocity.y],
 			"life": life,
 			"max_life": max_life,
@@ -613,6 +630,7 @@ class Shot:
 		shot.charged = bool(data.get("charged", false))
 		shot.breath_done = bool(data.get("breath_done", false))
 		shot.hit_stopped = bool(data.get("hit_stopped", false))
+		shot.dissipate = float(data.get("dissipate", 0.0))
 		var p = data.get("pos", [0.0, 0.0])
 		if typeof(p) == TYPE_ARRAY and p.size() == 2:
 			shot.pos = Vector2(float(p[0]), float(p[1]))
@@ -798,6 +816,7 @@ var enemies: Array[Enemy] = []
 var bullets: Array[Shot] = []
 var hazards: Array[Hazard] = []
 var waves: Array[Shot] = []
+var battlefield = null                     ## 由 Main 注入：扇形补偿用（HD-2D 透视）；为空时不做补偿
 var rng := RandomNumberGenerator.new()
 var buy_target := Vector2(-1.0, -1.0)
 var mode := Mode.TITLE
@@ -817,6 +836,9 @@ var knockback_scale := 1.0
 var banner := ""
 var banner_time := 0.0
 var room_revision := 0
+var attack_tokens_melee := ATTACK_TOKEN_START_MELEE
+var attack_tokens_ranged := ATTACK_TOKEN_START_RANGED
+var rooms_passed := 0
 var movement_delta := Vector2.ZERO
 var meta := Meta.new()
 var event_index := -1
@@ -878,6 +900,9 @@ func to_crash_save_dict(mode_override := -1) -> Dictionary:
 		"banner": banner,
 		"banner_time": banner_time,
 		"room_revision": room_revision,
+		"attack_tokens_melee": attack_tokens_melee,
+		"attack_tokens_ranged": attack_tokens_ranged,
+		"rooms_passed": rooms_passed,
 		"event_index": event_index,
 		"event_pick": event_pick,
 		"ember_gained": ember_gained,
@@ -961,6 +986,9 @@ func restore_from_crash_save() -> bool:
 	banner = str(data.get("banner", ""))
 	banner_time = maxf(0.0, float(data.get("banner_time", 0.0)))
 	room_revision = int(data.get("room_revision", room_revision + 1)) + 1
+	attack_tokens_melee = maxi(ATTACK_TOKEN_START_MELEE, int(data.get("attack_tokens_melee", ATTACK_TOKEN_START_MELEE)))
+	attack_tokens_ranged = maxi(ATTACK_TOKEN_START_RANGED, int(data.get("attack_tokens_ranged", ATTACK_TOKEN_START_RANGED)))
+	rooms_passed = maxi(0, int(data.get("rooms_passed", 0)))
 	event_index = int(data.get("event_index", -1))
 	event_pick = int(data.get("event_pick", 0))
 	ember_gained = maxi(0, int(data.get("ember_gained", 0)))
@@ -1007,6 +1035,7 @@ func start(seed_value: int, start_theme := -1) -> void:
 	ember_kept = 0
 	_crash_save_timer = 0.0
 	mode = Mode.PLAY
+	_reset_attack_token_rules()
 	_start_floor(0)
 
 func quit_active_run(keep_rewards := true) -> void:
@@ -1046,6 +1075,8 @@ func end_run(keep_rewards := true) -> void:
 func _start_floor(depth: int) -> void:
 	# 血脉觉醒后不再生成血脉奇遇房
 	dungeon.generate(depth, rng, player.branch == 0)
+	# generate() 内部会先 enter(0) 把起点房标成 visited，这里单独把这间新起点房计入经过房间数
+	_count_passed_room()
 	_enter_room(0, dungeon.start_position())
 	_set_banner("第 %d 层 · %s" % [depth + 1, Data.theme_boss_name(dungeon.theme) if dungeon.rooms[0].lair else Data.theme_name(dungeon.theme)], 2.6)
 	save_crash_snapshot()
@@ -1345,7 +1376,10 @@ func _update_charge_lunge() -> void:
 	player.charge_lunge += player.pos - before
 
 func _enter_room(index: int, spawn: Vector2) -> void:
+	var first_visit := not dungeon.rooms[index].visited
 	dungeon.enter(index)
+	if first_visit:
+		_count_passed_room()
 	enemies.clear()
 	bullets.clear()
 	hazards.clear()
@@ -1943,6 +1977,14 @@ func _phantom_snapshot_at(t: float) -> Dictionary:
 	return {}
 
 
+## 扇形补偿（v4）：把屏幕瞄准角 aim 换算为世界发射角（交给 battlefield.fan_world_dir）；
+## 没有 HD-2D 洞窟 / 未注入 battlefield 时保持原角度。速度大小、寿命、伤害、宽度、命中判定都不变。
+func _fan_angle(origin: Vector2, aim: float) -> float:
+	if battlefield != null:
+		return battlefield.fan_world_dir(origin, aim).angle()
+	return aim
+
+
 func _spawn_phantom_wave(snap: Dictionary, origin: Vector2) -> void:
 	var angle: float = float(snap.angle)
 	var charged: bool = bool(snap.charged)
@@ -1958,13 +2000,14 @@ func _spawn_phantom_wave(snap: Dictionary, origin: Vector2) -> void:
 		var dmg: float = float(Data.move(wave_move).damage) * float(snap.damage_mult) * (CHARGE_DAMAGE if charged else 1.15) * PHANTOM_DAMAGE_SCALE
 		if rng.randf() < float(snap.crit):
 			dmg *= 2.0
-		var wave := _make_shot(origin + Vector2.from_angle(angle) * 28.0, angle, 580.0, dmg, color, 1.15)
+		var wdir := Vector2.from_angle(_fan_angle(origin, angle))
+		var wave := _make_shot(origin + wdir * 28.0, wdir.angle(), 580.0, dmg, color, 1.15)
 		wave.width = width
 		wave.charged = charged
 		wave.pierce = branch == BRANCH_DRAGON
 		waves.append(wave)
 		if bool(snap.dragon_dual):
-			var second := _make_shot(origin + Vector2.from_angle(angle) * 72.0, angle, 600.0, dmg * 0.92, color, 1.15)
+			var second := _make_shot(origin + wdir * 72.0, wdir.angle(), 600.0, dmg * 0.92, color, 1.15)
 			second.width = base_width
 			second.charged = charged
 			second.pierce = true
@@ -1973,7 +2016,8 @@ func _spawn_phantom_wave(snap: Dictionary, origin: Vector2) -> void:
 		var move: Dictionary = move_data(phantom_swing.move)
 		var width_factor := 0.55 if phantom_swing.move == 0 else 0.75
 		var damage_factor := 0.50 if phantom_swing.move == 0 else 0.60
-		var wave := _make_shot(origin + Vector2.from_angle(angle) * 28.0, angle, 540.0,
+		var wdir := Vector2.from_angle(_fan_angle(origin, angle))
+		var wave := _make_shot(origin + wdir * 28.0, wdir.angle(), 540.0,
 			float(move.damage) * float(snap.damage_mult) * damage_factor * PHANTOM_DAMAGE_SCALE, color, 1.15)
 		wave.width = float(snap.wave_width) * width_factor
 		wave.charged = false
@@ -2327,8 +2371,9 @@ func update_swing(dt: float) -> void:
 			var damage: float = Data.move(wave_move).damage * _damage_multiplier() * (CHARGE_DAMAGE if swing.charged else 1.15)
 			if rng.randf() < player.crit:
 				damage *= 2.0
-			var wave := _make_shot(player.pos + Vector2.from_angle(angle) * 28.0,
-				angle, 580.0, damage, wave_color(), 1.15)
+			var wdir := Vector2.from_angle(_fan_angle(player.pos, angle))
+			var wave := _make_shot(player.pos + wdir * 28.0,
+				wdir.angle(), 580.0, damage, wave_color(), 1.15)
 			wave.width = width
 			wave.charged = swing.charged
 			# 龙族的剑气连墙都能穿过去
@@ -2336,8 +2381,8 @@ func update_swing(dt: float) -> void:
 			waves.append(wave)
 			if dragon_dual:
 				# 十五级后每一发后面都跟一发更宽的
-				var second := _make_shot(player.pos + Vector2.from_angle(angle) * 72.0,
-					angle, 600.0, damage * 0.92, wave.color, 1.15)
+				var second := _make_shot(player.pos + wdir * 72.0,
+					wdir.angle(), 600.0, damage * 0.92, wave.color, 1.15)
 				second.width = base_width
 				second.charged = swing.charged
 				second.pierce = true
@@ -2346,8 +2391,9 @@ func update_swing(dt: float) -> void:
 			# 龙族所有普攻都带剑气：前两式按各自规格放出小剑气
 			var width_factor := 0.55 if swing.move == 0 else 0.75
 			var damage_factor := 0.50 if swing.move == 0 else 0.60
-			var wave := _make_shot(player.pos + Vector2.from_angle(angle) * 28.0,
-				angle, 540.0, move.damage * _damage_multiplier() * damage_factor, wave_color(), 1.15)
+			var wdir := Vector2.from_angle(_fan_angle(player.pos, angle))
+			var wave := _make_shot(player.pos + wdir * 28.0,
+				wdir.angle(), 540.0, move.damage * _damage_multiplier() * damage_factor, wave_color(), 1.15)
 			wave.width = player.wave_width * width_factor
 			wave.charged = false
 			wave.pierce = true
@@ -2798,18 +2844,73 @@ func _wave_sweep_polygons(wave: Shot, from_pos: Vector2) -> Array[PackedVector2A
 	return polys
 
 
+## 刀弧碰到实心墙 / 关着的门：返回接触点（弧上最先碰到的点），没碰到返回 Vector2.INF。
+## 按贴图亮核的实际轮廓（判定半径 × 1.30）沿这一 tick 的轨迹扫：看起来撞上墙的那一帧就消散，不会插进岩壁里
+func _wave_wall_contact(wave: Shot, from_pos: Vector2) -> Vector2:
+	var travel := from_pos.distance_to(wave.pos)
+	var samples := clampi(ceili(travel / 4.0), 1, 8)
+	for s in range(samples, -1, -1):
+		var at := from_pos.lerp(wave.pos, float(s) / float(samples))
+		var m := _wave_metrics(wave, at)
+		if m.is_empty():
+			continue
+		var center: Vector2 = m.center
+		var radius: float = m.radius
+		var span: float = m.span
+		var ang: float = m.angle
+		var thickness: float = m.thickness
+		var radii: Array[float] = [radius * WAVE_HARD_RADIUS_SCALE,
+			radius * (1.0 + (WAVE_HARD_RADIUS_SCALE - 1.0) * 0.5), radius, maxf(radius - thickness, 4.0)]
+		for rr: float in radii:
+			for i in 17:
+				var axis := Vector2.from_angle(ang - span + 2.0 * span * float(i) / 16.0)
+				var pt: Vector2 = center + axis * rr
+				if dungeon.solid(dungeon.cell_at(pt)):
+					return pt
+	return Vector2.INF
+
+
+## 刀弧扫过的硬质摆件（armored 材质：石 / 金属 / 晶体 / 骨 / 木 等）：撞上同样立即消散
+func _wave_hard_fixture(wave: Shot, sweep: Array) -> bool:
+	for f: Dungeon.Fixture in dungeon.fixtures:
+		if f.broken or f in wave.fixture_hits:
+			continue
+		if not (str(f.spec.get("material", "")) in HARD_FIXTURE_MATERIALS):
+			continue
+		for poly in sweep:
+			if _arc_polygon_touches_circle(poly, f.pos, minf(f.radius, 30.0)):
+				return true
+	return false
+
+
 func update_waves(dt: float) -> void:
 	for i in range(waves.size() - 1, -1, -1):
 		var wave := waves[i]
+		# 撞上硬材质后的消散：停在原地极短淡出，不再飞行、不再结算任何命中
+		if wave.dissipate > 0.0:
+			wave.dissipate = maxf(0.0, wave.dissipate - dt)
+			if wave.dissipate <= 0.0:
+				waves.remove_at(i)
+			continue
 		var heading := wave.velocity.normalized()
 		var prev_pos := wave.pos
 		# 剑气出手最快，随后边飞边散，收尾时几乎悬停再消失。
 		wave.velocity = wave.velocity.move_toward(heading * 420.0, 480.0 * dt)
-		if not _step_shot(wave, dt):
-			if wave.life > 0.0 and not wave.pierce and dungeon.solid(dungeon.cell_at(wave.pos)):
-				material_hit.emit(wave, wave.pos, -heading, Data.theme_wall_material(dungeon.theme), false)
-			waves.remove_at(i)
+		wave.life -= dt
+		wave.age += dt
+		wave.pos += wave.velocity * dt
+		if wave.life <= 0.0:
+			waves.remove_at(i)                                  # 飞满时长：末段走原来的 life/0.32 渐隐
 			continue
+		# 硬材质碰撞：刀弧的实际轮廓（贴图亮核外扩到 1.3R）碰到实心墙 / 关着的门 → 立即消散（龙族穿透剑气除外）
+		if not wave.pierce:
+			var contact := _wave_wall_contact(wave, prev_pos)
+			if contact != Vector2.INF:
+				if OS.has_environment("QI_DEBUG_WALL"):
+					print("WALLHIT pos=%s contact=%s cell=%s tile=%d ang=%.0f r=%.1f" % [str(wave.pos), str(contact), str(dungeon.cell_at(contact)), dungeon.tile_at(dungeon.cell_at(contact)), rad_to_deg(wave.velocity.angle()), wave.width])
+				material_hit.emit(wave, contact, -heading, Data.theme_wall_material(dungeon.theme), false)
+				wave.dissipate = QI_DISSIPATE_TIME
+				continue
 		var sweep := _wave_sweep_polygons(wave, prev_pos)
 		if sweep.is_empty():
 			continue
@@ -2850,11 +2951,15 @@ func update_waves(dt: float) -> void:
 				continue
 			wave.egg_hits.append(egg)
 			_damage_egg(egg, heading)
+		# 刀弧碰到硬质摆件（石 / 金属 / 晶体 / 骨 / 木）：这一下照样结算到摆件上，然后剑气立即消散
+		var hard_fixture: bool = not wave.pierce and _wave_hard_fixture(wave, sweep)
 		_strike_fixtures(func(at: Vector2, radius: float) -> bool:
 			for poly in sweep:
 				if _arc_polygon_touches_circle(poly, at, radius):
 					return true
 			return false, wave.fixture_hits, wave.pos - heading * 60.0)
+		if hard_fixture:
+			wave.dissipate = QI_DISSIPATE_TIME
 
 
 func hurt_player(damage: float, ailment := "") -> void:
@@ -3103,6 +3208,63 @@ func _set_banner(message: String, duration: float) -> void:
 	banner = message
 	banner_time = duration
 
+func attack_token_limit(kind: String) -> int:
+	return attack_tokens_melee if kind == ATTACK_TOKEN_MELEE else attack_tokens_ranged
+
+func attack_tokens_in_use(kind: String) -> int:
+	var used := 0
+	for enemy in enemies:
+		if enemy.hp > 0.0 and enemy.attack_token_kind == kind:
+			used += 1
+	return used
+
+func attack_token_available(kind: String) -> bool:
+	return attack_tokens_in_use(kind) < attack_token_limit(kind)
+
+## 出手前向对应类型的令牌池申请；拿到才允许起手，攻击结束后 release_attack_token 归还
+func try_acquire_attack_token(enemy: Enemy, kind: String) -> bool:
+	if kind != ATTACK_TOKEN_MELEE and kind != ATTACK_TOKEN_RANGED:
+		return false
+	if enemy.attack_token_kind == kind:
+		return true
+	if enemy.attack_token_kind != "" or not attack_token_available(kind):
+		return false
+	enemy.attack_token_kind = kind
+	enemy.token_hold = 0.0
+	return true
+
+func release_attack_token(enemy: Enemy) -> void:
+	enemy.attack_token_kind = ""
+	enemy.token_hold = 0.0
+
+## 招式分类：蜘蛛按当前招有没有 shot 区分吐丝（远程）和咬/扑/砸/喷火（近战）
+func attack_kind_for(enemy: Enemy, attack_index := -1) -> String:
+	if enemy.ai == "spider":
+		var attacks: Array = Data.enemy(enemy.type).spider.attacks
+		var idx := attack_index if attack_index >= 0 else enemy.attack
+		if idx >= 0 and idx < attacks.size():
+			return ATTACK_TOKEN_RANGED if not str(attacks[idx].get("shot", "")).is_empty() else ATTACK_TOKEN_MELEE
+		return ATTACK_TOKEN_MELEE
+	if enemy.type == EnemyType.CASTER:
+		return ATTACK_TOKEN_RANGED
+	if enemy.type == EnemyType.BOSS and _boss_variant() == 2:
+		return ATTACK_TOKEN_RANGED
+	return ATTACK_TOKEN_MELEE
+
+func _reset_attack_token_rules() -> void:
+	attack_tokens_melee = ATTACK_TOKEN_START_MELEE
+	attack_tokens_ranged = ATTACK_TOKEN_START_RANGED
+	rooms_passed = 0
+
+## 首次踏入一间房记一次；每满 5 间总令牌 +1，随机分给近战或远程
+func _count_passed_room() -> void:
+	rooms_passed += 1
+	if rooms_passed % ATTACK_TOKEN_ROOM_STEP == 0:
+		if rng.randi_range(0, 1) == 0:
+			attack_tokens_melee += 1
+		else:
+			attack_tokens_ranged += 1
+
 func spawn_enemy(type: EnemyType, position: Vector2) -> Enemy:
 	var enemy := Enemy.new()
 	var def := Data.enemy(type)
@@ -3196,7 +3358,12 @@ func update_enemies(dt: float) -> void:
 				enemy.guard_broken = false
 		enemy.attack_time = maxf(0.0, enemy.attack_time - dt)
 		enemy.slam_time = maxf(0.0, enemy.slam_time - dt)
+		if enemy.token_hold > 0.0:
+			enemy.token_hold -= dt
+			if enemy.token_hold <= 0.0:
+				release_attack_token(enemy)
 		if enemy.hp <= 0.0:
+			release_attack_token(enemy)
 			var def := Data.enemy(enemy.type)
 			if def.has("split_spawn_index") and not enemy.split:
 				enemy.split = true
@@ -3262,7 +3429,8 @@ func update_enemies(dt: float) -> void:
 				var to_player := _snap_octant(delta)
 				var aligned := distance > 0.01 and face_dir.length() > 0.01 \
 					and face_dir.normalized().dot(delta / maxf(distance, 0.01)) > 0.924
-				if enemy.pounce_time <= 0.0 and distance <= 300.0 and distance >= 34.0 and aligned:
+				if enemy.pounce_time <= 0.0 and distance <= 300.0 and distance >= 34.0 and aligned \
+						and try_acquire_attack_token(enemy, ATTACK_TOKEN_MELEE):
 					enemy.phase = 1
 					enemy.phase_time = 0.70
 					enemy.pounce_stuck = false
@@ -3282,7 +3450,8 @@ func update_enemies(dt: float) -> void:
 		elif enemy.type == EnemyType.CASTER:
 			velocity = _keep_range(enemy, angle, distance, 155.0, 235.0, 0.5)
 			enemy.age -= dt
-			if enemy.age <= 0.0 and enemy.telegraph <= 0.0:
+			if enemy.age <= 0.0 and enemy.telegraph <= 0.0 \
+					and try_acquire_attack_token(enemy, ATTACK_TOKEN_RANGED):
 				enemy.telegraph = 0.45
 				enemy.age = 1.7
 			if enemy.telegraph > 0.0:
@@ -3292,6 +3461,7 @@ func update_enemies(dt: float) -> void:
 						angle, 175.0, 0.5, Color.LIGHT_STEEL_BLUE)
 					enemy_action.emit("caster_cast", enemy.pos)
 					enemy.attack_time = 0.35
+					enemy.token_hold = 0.35
 		elif enemy.type == EnemyType.WISP:
 			enemy.age += dt
 			velocity = Vector2.from_angle(angle + 0.85 * sin(enemy.age * 9.0 + enemy.offset)) * enemy.speed
@@ -3367,8 +3537,10 @@ func update_enemies(dt: float) -> void:
 		enemy.impulse *= exp(-6.0 * dt)
 		enemy.knockback *= exp(-KNOCKBACK_DECAY * dt)
 		if not soldier and not spider and enemy.contact <= 0.0 and enemy.pos.distance_to(player.pos) < enemy.radius + PLAYER_RADIUS + 1.0:
-			hurt_player(enemy.damage)
-			enemy.contact = 0.85
+			if try_acquire_attack_token(enemy, ATTACK_TOKEN_MELEE):
+				hurt_player(enemy.damage)
+				enemy.contact = 0.85
+				enemy.token_hold = 0.35
 	for spawn in pending:
 		spawn_enemy(int(spawn.z) as EnemyType, Vector2(spawn.x, spawn.y))
 	for i in range(enemies.size() - 1, -1, -1):
@@ -3383,7 +3555,8 @@ func _soldier(enemy: Enemy, delta: Vector2, dt: float) -> Vector2:
 	match enemy.phase:
 		0:
 			var near: bool = delta.length() <= melee.reach * 0.85
-			if near and enemy.phase_time <= 0.0 and player.hp > 0.0:
+			if near and enemy.phase_time <= 0.0 and player.hp > 0.0 \
+					and try_acquire_attack_token(enemy, ATTACK_TOKEN_MELEE):
 				enemy.phase = 1
 				enemy.phase_time = melee.windup
 				enemy.charge_angle = delta.angle()
@@ -3408,6 +3581,7 @@ func _soldier(enemy: Enemy, delta: Vector2, dt: float) -> Vector2:
 			if enemy.phase_time <= 0.0:
 				enemy.phase = 0
 				enemy.phase_time = melee.cooldown
+				release_attack_token(enemy)
 	return Vector2.ZERO
 
 func _hurt_radius(enemy: Enemy) -> float:
@@ -3469,7 +3643,7 @@ func _charge(enemy: Enemy, angle: float, boss: bool, rage: bool, dt: float, slam
 	enemy.phase_time -= dt
 	match enemy.phase:
 		0:
-			if enemy.phase_time <= 0.0:
+			if enemy.phase_time <= 0.0 and try_acquire_attack_token(enemy, ATTACK_TOKEN_MELEE):
 				enemy.phase = 1
 				enemy.phase_time = 0.65 if boss else 0.60
 				enemy.charge_angle = angle
@@ -3504,6 +3678,7 @@ func _charge(enemy: Enemy, angle: float, boss: bool, rage: bool, dt: float, slam
 			if enemy.phase_time <= 0.0:
 				enemy.phase = 0
 				enemy.phase_time = (1.1 if rage else 1.7) if boss else 1.4
+				release_attack_token(enemy)
 	return Vector2.ZERO
 
 func _keep_range(enemy: Enemy, angle: float, distance: float, near: float, far: float,
@@ -3529,8 +3704,9 @@ func _ranged_boss(enemy: Enemy, angle: float, distance: float, variant: int, rag
 					enemy_action.emit("boss_teleport", enemy.pos)
 					break
 	enemy.shoot -= dt
-	if enemy.shoot <= 0.0:
+	if enemy.shoot <= 0.0 and try_acquire_attack_token(enemy, ATTACK_TOKEN_RANGED):
 		enemy.attack_time = 0.5
+		enemy.token_hold = 0.5
 		var spider := variant == 1
 		enemy.shoot = (1.7 if rage else 2.5) if spider else (1.8 if rage else 2.7)
 		var count := (14 if rage else 10) if spider else 12

@@ -1,5 +1,40 @@
 # 开发记录
 
+## 2026-12-27 合并剑气 v4（八向 2D「月牙·流光」图集 + 硬材质消散 + 屏幕方向补偿），重构 v1.94（versionCode 95）
+
+- **来源**：上一会话在临时副本 `.work_sword_qi_dbl/ingame/Godot`（基于 `d7e35de`）做的整套剑气改造，此前从未进正式仓库。本轮以 `d7e35de` 为 base、当前 `3fdcc6b`+攻击令牌为 ours、临时副本为 theirs 做三方合并，落在 `battlefield.gd`、`run.gd`、`Main.gd`、`cavern/cavern.gd` 四个文件；只有 `battlefield.gd` `_ready()` 一处冲突（新到的 `reapers` 节点与剑气三层槽位并留，前层槽仍排在 `_over` 之前）。
+- **并入内容**：
+  - 八向 2D 图集「月牙·流光」：`assets/fx/qi3d/{base,gold,red}_{E,SE,S,SW,W,NW,N,NE}` 24 张 1280×640（4×2 格、每格 320，即 v3 曝光校正版，`cmp` 与 `out_v3/atlas` 24 张逐字节一致）；`QI3_ARC_RADIUS_640=193`、2px 像素块 `shaders/qi_glow.gdshader`（`blend_add`，4×4 均匀采样 + 高物遮挡挖除 + fade）+ 贴地阴影层 `shaders/qi_shadow.gdshader`；每层前后各 6 个发光槽（按剑气落点与主角 y 决定前后），前层排在 `_over` 高物遮挡层之前。
+  - 硬材质碰撞：`run._wave_wall_contact`（1.3R 轮廓沿轨迹扫实心墙/关门）与 `_wave_hard_fixture`（石/金属/晶体/骨/木/轻金属/盾 摆件）→ 停在原地 `QI_DISSIPATE_TIME=0.10s` 淡出（`Shot.dissipate`，写入存档字段）；龙族穿透剑气除外。
+  - 屏幕方向补偿（v4）：`battlefield.fan_world_dir`（屏幕直线 `S0+aim*120` 经 `to_map` 反求世界方向）+ `run._fan_angle`，英雄 3 处 + 幻影 3 处剑气生成及出生偏移（28；龙族双发第二道 72）统一改用补偿方向；`Main.gd` 注入 `run.battlefield`；非 HD-2D 不补偿，敌人子弹不补偿。`tests/qi_hd2d_preview.gd` 日志加 `scr=`/`ps=` 字段。
+  - `cavern.update_occluders(hero, others, masked, waves)`：飞过高物身后的剑气也会打开该高物，供 `over_view` 遮挡。
+- **为正式仓库做的适配**（与临时副本不同处）：
+  - **图集打包**：临时副本用 `Image.load_from_file(ProjectSettings.globalize_path("res://…png"))` 直读源 png，导出的 APK/EXE 里没有源 png 会读不到（且导入成 .ctex 后近透明像素 RGB 与烘焙产物不一致）。本仓库把 24 张图集按原始 PNG 字节存为 `assets/fx/qi3d/*.bin`，三个导出预设的 `include_filter` 追加 `assets/fx/qi3d/*.bin`，`_qi3_sheet` 改为 `FileAccess.get_file_as_bytes` + `load_png_from_buffer` + `ImageTexture.create_from_image`（无 mipmap、逐字节无损）。
+  - 删掉临时副本里没用到的残留常量 `QI_SHEET / QI_SHEET_GOLD / QI_ARC_RADIUS_512`（引用了未入库的 `sword_qi_seedream_sheet*.png`）。
+  - 不带入旧备份素材 `qi3d_moon3d_bak/`、`qi3d_yueya_backup/`、`sword_qi_seedream_sheet*.png` 和 `tools/tmp_*`；带入 `tests/qi_hd2d_preview.gd`、`qi_hd2d_probe.gd`、`qi_ingame_preview.gd`、`qi_room_probe.gd`、`qi_spot.gd`、`tex_check.gd`。
+  - `tests/migration_smoke.gd`：四处把场地铺平（`tiles.fill(FLOOR)`）后同时清空 `dungeon.fixtures` —— 硬质摆件现在会挡住剑气，原测试只清 tiles，第三段剑气会在 (694,281) 的石块处消散、离木桩差 8px 打不到。
+- **回归验证**：
+  - headless 全部通过：`attack_token_test`、`data_system_test`、`migration_smoke`（28104 door checks）、`spider_combat_test`、`spider_reaper_test`（132 项）、`cavern_layout_test`、`cavern_props_test`、`spider2d_bake`、`jux_phantom_test`、`jux_blink_test`、`treasure_smoke_test`、`town_ui_test`、`demon_rage_pursuit_test`。
+  - OpenGL 3（xvfb + llvmpipe）独立着色器烟测：`qi_glow.gdshader` + `.bin` 解码的 ImageTexture 编译、绘制正常（朝右月牙、2px 像素块、加色发光均正确）。
+  - 实机整套采集脚本 `tests/qi_hd2d_preview.gd` 在新版 4 层蛛巢第 1 层（摆件/植被/光照比 v1.92 重得多）下，llvmpipe 软件渲染 960×600 跑满 900s 仍未出第一张截帧（预热 14 帧都没走完），属环境渲染耗时，未记为通过；剑气绘制链路的着色器与槽位逻辑与此前已审核的 v4 临时副本逐行一致，仅图集改走 `.bin` 字节解码（24 张与 `out_v3/atlas` 逐字节一致）。
+- **版本**：`export_presets.cfg` 升至 `version/code=95`、`version/name="1.94"`、Windows `file_version/product_version="1.94.0.0"`。
+- **构建 v1.94**（`--headless --import` 后导出）：
+  - `apk/冷刃回廊.apk`：124,997,422 B，md5 `de95664128fa2a6beec609f896106efe`，aapt2 确认 versionCode 95 / versionName 1.94，debug 签名（`CN=Android Debug`），仅 arm64-v8a，minSdk 24，已去掉 `.idsig`；包内 `assets/assets/fx/qi3d/` 共 24 个 `.bin`，抽检 `base_E.bin` md5 与仓库一致。
+  - `exe/冷刃回廊.exe`：200,881,104 B，md5 `5c2cf8347a7b934fd17c4c9392e2a0dd`，PE32+ GUI x86-64 单文件（内嵌 pck），FileVersion/ProductVersion 1.94.0.0；pck 目录含 24 个 `qi3d/*.bin` 条目（+6.4 MB 即图集字节）。
+- 构建产物未入库；本轮改动未 commit/push。
+
+## 2026-12-27 整合攻击令牌 + GitHub 最新代码（蛛巢 4 层 / 迷宫与战争迷雾 / 葬刀蛛）并构建 v1.93（versionCode 94）
+
+- **拉取**：本地 `d7e35de`（v1.92 基线）→ `origin/master` `3fdcc6b`（fast-forward 3 个提交，Merge PR #15）。新内容：`d4163d5` 蛛巢深渊扩成 4 层（前三层房间数递增的迷宫式长主路，下层之门固定在最远房间，奖励房在岔路；地图只显示去过的房间即战争迷雾；副本各自独立，打完首领结算回小镇）；`9d53431` 第 1 层守关精英 Boss「葬刀蛛」（`EnemyType.SPIDER_REAPER`，`spiders2d/reaper_ai.gd` + `reaper_troop.gd` 8 向 Spine 骨骼动画，`data/spider_boss.json`、`data/enemies.json` 的 `reaper` 段、`tests/spider_reaper_test.gd` 等）；`3fdcc6b` 合并 PR #15；共 153 个文件 +4285/−467。
+- **合并方式**：先把本地未提交的 `run.gd`（攻击令牌）与 `CHANGELOG.md`（v1.92 记录）stash，`git merge --ff-only origin/master` 后再 pop。`run.gd` 自动合并成功；`CHANGELOG.md` 顶部冲突保留上游 111 行新记录，本地 v1.92 记录段原样接在其后。`spider_ai.gd`、`export_presets.cfg`、4 张 `baked/*_shade.png` 上游未改动，原样保留。
+- **攻击令牌（上一会话完成、本轮首次入库）**：开局近战 2 / 远程 1；蜘蛛招式只从有空位令牌的招里随机（吐丝/吐毒走远程，咬/扑/砸/喷火走近战），骷髅剑盾、冲锋怪、母蛛俯冲、齐射 Boss、术士施法、接触伤害都要先拿到对应令牌；一招结束 / 死亡即 `release_attack_token`；每首次踏入 5 间新房总令牌 +1 随机分配；令牌数量与 `rooms_passed` 写入崩溃存档，读档恢复。`tests/attack_token_test.gd` 覆盖初始值、近战/远程上限、5 房扩容与重复进房不计数、保存字段、招式分类。新 Boss 葬刀蛛只作为守关怪独占一间房（`room.guard`），不与其他怪争用令牌，死亡时走统一的令牌回收。README 增加「怪物攻击令牌」小节。
+- **回归验证**（headless）：`attack_token_test`、`data_system_test`、`migration_smoke`、`spider_combat_test`（含 3 层刷怪统计）、`spider_reaper_test`（葬刀蛛规则 132 项）、`cavern_layout_test`（821 间房）、`cavern_props_test`、`treasure_smoke_test`、`town_ui_test`、`spider2d_bake`、`jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test` 全部通过；xvfb（OpenGL 3 软件渲染）启动主场景 40 帧无脚本报错。`cavern_flow_test` 在 llvmpipe 下极慢，未跑。
+- **版本**：`export_presets.cfg` 升至 `version/code=94`、`version/name="1.93"`、Windows `file_version/product_version="1.93.0.0"`。
+- **构建 v1.93**（`--headless --import` 后导出）：
+  - `apk/冷刃回廊.apk`：118,629,272 B，md5 `7390d0f5e5c4875aee26db12de3cb246`，aapt2 确认 versionCode 94 / versionName 1.93，debug 签名（`CN=Android Debug`），仅 arm64-v8a，minSdk 24，已去掉 `.idsig`。
+  - `exe/冷刃回廊.exe`：194,437,424 B，md5 `1984e12256130fde796aab6b923811de`，PE32+ GUI x86-64 单文件（内嵌 pck，测试与 tools 不入包），FileVersion/ProductVersion 1.93.0.0。
+- 构建产物未入库；本轮改动（攻击令牌 + 冲突解决、README、export_presets、CHANGELOG、4 张 shade 图集）未 commit/push。
+
 ## 2026-12-27 新增蜘蛛精英 Boss「葬刀蛛」（原型叫镰爪蛛）：8 向 Spine 骨骼动画，已能在游戏里打
 
 - **原因**：要一个近战远程都有、以镰刀前爪为主的精英 Boss，用 Spine 运行库保证动作质量。
@@ -110,6 +145,16 @@
 - **不再引用的旧图**：`cocoon_b`、`eggs`、`eggs_b`、`eggs_c`、`bones_d`、`bones_e` 保留原文件，没有删。
 - **测试工具**：`tests/cavern_capture.gd` 新增 `--find=<巢或摆件>` 近景截图；`tests/cavern_layout_test.gd` 新增断言：卵、挂茧、菌瓣必须背靠岩壁；带柄的蘑菇要在岩壁或石柱附近，但不能贴上去。
 - **验证**：`data_system_test`、`cavern_layout_test`（389 间房）、`cavern_props_test`、`migration_smoke`、`spider_combat_test`、`treasure_smoke_test` 通过。`cavern_flow_test`（PC 和触屏）失败两项：`Doors did not open`、`Could not walk through the door`；改动前的代码 PC 跑也是同样两项，未处理。画面保持 60 帧，GPU 3.4～5.5 毫秒（改前 3.2～5.7）；进房搭建由约 15 毫秒增至 33～47 毫秒，首间由 152 毫秒增至 204 毫秒。手机真机未测。未打包，未 commit/push。
+
+## 2026-12-26 拉取 GitHub 最新代码整合并构建 v1.92（versionCode 93）
+
+- **拉取**：本地 `89a262f`（v1.91）→ `origin/master` `d7e35de`（fast-forward 13 个提交，Merge PR #14）。新内容：蛛巢深渊改为 HD-2D 大房间/洞窟（八种房间外形、摆件、景深、高物遮挡），真像素 2D 蜘蛛（猎杀幼蛛/织网蛛/岩甲蛛/熔火蛛/毒囊蛛）接入战斗替换旧小怪，主角 20 项 / 怪物与 Boss 16 项 / 蜘蛛移动·嘶叫·死亡音效（含 3 颗独立种子重出的 120 组）。拉取时仅一处冲突：未跟踪的 `Godot/tests/town_sky_test.gd.uid` 与传入文件内容相同，删除重复未跟踪文件后完成 ff。
+- **整合修复**：`tests/spider2d_bake.gd` 初跑报 `basic/silk/rock/fire` 影子图集过期（上游改了主光投影与 12 帧走路后未重存），按脚本说明执行 `--save` 重烘 `Godot/spiders2d/baked/{basic,fire,rock,silk}_shade.png`（venom 无需变化），复跑 `spider2d_bake` 通过，随后重新 `--import`。
+- **回归验证**：headless 通过 `data_system_test`、`migration_smoke`、`spider_combat_test`、`cavern_props_test`、`cavern_layout_test`、`town_ui_test`、`spider2d_bake`、`jux_phantom_test`、`jux_blink_test`、`treasure_smoke_test`、`demon_rage_pursuit_test`；xvfb 桌面渲染通过 `armed_combat_scene`、`demon_heavy_shop_test`、`skeleton_soldier_scene`、`town_life_test`、`town_sky_test`。`cavern_flow_test` 在 llvmpipe 软件渲染下极慢：1600×1000 跑 480 s 仅出城镇/第 1 层两张图，降到 800×500 跑 270 s 出到第 3 张（城镇 → 第 1 层 → 贴身接战），三张画面均正常（HD-2D 蛛巢 + 2D 蜘蛛 + 宝物 UI），判为环境渲染耗时未跑完完整流程，不计为通过。
+- **构建 v1.92**：`export_presets.cfg` 版本 `version/code=93`、`version/name="1.92"`、Windows `file_version/product_version="1.92.0.0"`。
+  - `apk/冷刃回廊.apk`：118,022,565 B，md5 `29c223be71b62bec394322cb8cb4da00`，aapt2 确认 versionCode 93 / versionName 1.92，debug 签名（`CN=Android Debug`），arm64-v8a，minSdk 24，已删 `.idsig`。
+  - `exe/冷刃回廊.exe`：193,490,120 B，md5 `abaf45883f71cc7cf1f79b341878bb7a`，PE32+ GUI x86-64 单文件（内嵌 pck），FileVersion/ProductVersion 1.92.0.0。
+- 构建产物未入库；本轮改动（export_presets、4 张 shade 图集、本记录）未 commit/push。
 
 ## 2026-12-26 全部主角/怪物/蜘蛛音效改为 3 颗独立种子重出
 

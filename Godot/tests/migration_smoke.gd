@@ -106,6 +106,7 @@ func _test_walk_animation(scene: Node2D, diagonal: bool) -> void:
 	var original_speed: float = scene.run.player.speed
 	scene.run.player.speed = original_speed * (0.6 if diagonal else 1.0)
 	scene.run.dungeon.tiles.fill(Dungeon.Tile.FLOOR)   # 只测招式：铺平场地，不受房间格局影响
+	scene.run.dungeon.fixtures.clear()                 # 硬质摆件（石/木/金属等）会挡住剑气，铺场时一并清掉
 	scene.run.player.pos = Dungeon.CENTER
 	scene.run.swing.active = false
 	scene.run.enemies.clear()
@@ -155,6 +156,7 @@ func _test_swing_handoff(scene: Node2D) -> void:
 		view.update_walk_animation(previous_revision)
 		run.enemies.clear()
 		run.dungeon.tiles.fill(Dungeon.Tile.FLOOR)   # 只测招式：铺平场地，不受房间格局影响
+		run.dungeon.fixtures.clear()                 # 硬质摆件（石/木/金属等）会挡住剑气，铺场时一并清掉
 		run.player.pos = Dungeon.CENTER
 		var aim := Dungeon.CENTER + (Vector2(240, 0) if scenario == 0 else Vector2(160, -160))
 		var movement := Vector2.RIGHT if scenario == 3 else Vector2.UP
@@ -211,6 +213,7 @@ func _test_hit_feedback(scene: Node2D) -> void:
 	run.start(1337)
 	run.enemies.clear()
 	run.dungeon.tiles.fill(Dungeon.Tile.FLOOR)   # 只测招式：铺平场地，不受房间格局影响
+	run.dungeon.fixtures.clear()                 # 硬质摆件（石/木/金属等）会挡住剑气，铺场时一并清掉
 	run.player.pos = Dungeon.CENTER
 	run.player.crit = 0.0
 	feedback.clear()
@@ -285,6 +288,7 @@ func _test_combat() -> void:
 	run.start(42)
 	run.enemies.clear()
 	run.dungeon.tiles.fill(Dungeon.Tile.FLOOR)   # 只测招式：铺平场地，不受房间格局影响
+	run.dungeon.fixtures.clear()                 # 硬质摆件（石/木/金属等）会挡住剑气，铺场时一并清掉
 	run.player.pos = Dungeon.CENTER
 	run.player.aim = 0.0
 	run.player.crit = 0.0

@@ -235,6 +235,7 @@ func _ready() -> void:
 	InputMap.action_add_event(&"confirm", mouse)
 	battlefield.font = font
 	battlefield.run = run
+	run.battlefield = battlefield
 	battlefield.armed_motion_enabled = "--classic-idle" not in OS.get_cmdline_user_args()
 	battlefield.combat_feedback = combat_feedback
 	run.knockback_scale = combat_feedback.knockback_scale

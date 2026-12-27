@@ -62,11 +62,18 @@ static func step(run, enemy, delta: Vector2, dt: float) -> Vector2:
 			usable.append(i)
 			if attack.when != "":
 				break
-	if not usable.is_empty():                          # 能用的招里随机出一个
-		enemy.attack = usable[0] if usable.size() == 1 else usable[run.rng.randi_range(0, usable.size() - 1)]
-		_enter(enemy, 1, spec.attacks[enemy.attack].act + "_windup")
-		enemy.avoid_time = 0.0
-		return Vector2.ZERO
+	if not usable.is_empty():
+		# 只从当前令牌池有空位的招式里随机；吐丝/吐毒用远程令牌，咬/扑/砸/喷火用近战令牌
+		var ready: Array[int] = []
+		for i in usable:
+			if run.attack_token_available(run.attack_kind_for(enemy, i)):
+				ready.append(i)
+		if not ready.is_empty():
+			enemy.attack = ready[0] if ready.size() == 1 else ready[run.rng.randi_range(0, ready.size() - 1)]
+			if run.try_acquire_attack_token(enemy, run.attack_kind_for(enemy, enemy.attack)):
+				_enter(enemy, 1, spec.attacks[enemy.attack].act + "_windup")
+				enemy.avoid_time = 0.0
+				return Vector2.ZERO
 	var toward := Vector2.from_angle(angle)
 	if hunting:
 		return toward * enemy.speed * spec.rush if distance > 34.0 else Vector2.ZERO
@@ -117,6 +124,7 @@ static func _perform(run, enemy, spec: Dictionary, delta: Vector2, dt: float) ->
 		3:
 			if enemy.act_age >= length:
 				_enter(enemy, 0, "")
+				run.release_attack_token(enemy)
 	return Vector2.ZERO
 
 
