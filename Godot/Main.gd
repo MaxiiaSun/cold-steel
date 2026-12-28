@@ -240,6 +240,7 @@ func _ready() -> void:
 	battlefield.combat_feedback = combat_feedback
 	run.knockback_scale = combat_feedback.knockback_scale
 	run.material_hit.connect(combat_feedback.on_material_hit)
+	run.camera_shake.connect(combat_feedback.trigger_shake)
 	run.branch_awakened.connect(_on_run_branch_awakened)
 	hero_audio = HeroAudio.new()
 	hero_audio.name = "HeroAudio"

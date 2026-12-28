@@ -7,6 +7,7 @@ signal material_hit(target: RefCounted, position: Vector2, direction: Vector2, m
 signal branch_awakened(branch: int)
 signal hero_action(action_id: String, phantom: bool)
 signal enemy_action(action_id: String, position: Vector2)
+signal camera_shake(direction: Vector2, scale: float, duration: float)
 
 const Dungeon = preload("res://dungeon.gd")
 const Data = preload("res://data_registry.gd")
@@ -147,6 +148,11 @@ class Player:
 	var afterimage_time := 0.0
 	var afterimage_pos := Vector2.ZERO
 	var input_lock := 0.0
+	var knock := Vector2.ZERO        ## 受击击飞速度（世界像素/秒），按 knock_drag 指数衰减
+	var knock_drag := 6.5
+	var knock_dir := Vector2.RIGHT   ## 击飞方向，供后仰倒地动画朝向来源
+	var knockdown := 0.0             ## 被震飞后的倒地→起身剩余时间（秒）
+	var knockdown_max := 0.72
 	var held := false                ## 被葬刀蛛钉在爪上：不能动，画面由它的骨架画
 	var blade_glow := 0.0
 	var eye_glow := 0.0
@@ -1182,6 +1188,14 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 		dash_held = false
 		charge_held = false
 		treasure_pressed = false
+	if player.knockdown > 0.0:
+		player.knockdown = maxf(0.0, player.knockdown - dt)
+		movement = Vector2.ZERO
+		attack = false
+		dash_pressed = false
+		dash_held = false
+		charge_held = false
+		treasure_pressed = false
 	combo_time = maxf(0.0, combo_time - dt)
 	if combo_time == 0.0:
 		combo = 0
@@ -1311,6 +1325,11 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 				player.move_dir = movement.normalized()
 			var stride := SPRINT_MULTIPLIER if player.sprinting else 1.0
 			player.pos = _move_player(movement.normalized() * 148.0 * player.speed * stride * _web_drag() * _ailment_drag() * dt)
+		if player.knock.length_squared() > 1.0 and not player.held:
+			player.pos = _move_player(player.knock * dt)
+			player.knock = player.knock.lerp(Vector2.ZERO, 1.0 - exp(-player.knock_drag * dt))
+		else:
+			player.knock = Vector2.ZERO
 		movement_delta = player.pos - before_movement
 		# 蓄力时锁定方向：起手按住蓄力键那一刻的朝向就是这一刀的方向，蓄力期间转鼠标/划屏都不再改朝向
 		if not player.charging:
@@ -3086,6 +3105,23 @@ func hurt_player(damage: float, ailment := "") -> void:
 			player.ailments.erase(id)
 	notice.emit(player.pos, "-%s" % str(snappedf(damage, 0.01)), Color.LIGHT_CORAL)
 	afflict(ailment)
+
+## 把主角沿 velocity 震飞一段距离，并可触发后仰倒地；不绕过无敌判断，调用方应先确认命中成立
+func knock_player(velocity: Vector2, drag := 6.5, lock := 0.0, knockdown := 0.0) -> void:
+	if player.hp <= 0.0 or player.held:
+		return
+	player.knock = velocity
+	player.knock_drag = maxf(0.1, drag)
+	if not velocity.is_zero_approx():
+		player.knock_dir = velocity.normalized()
+	player.dash_time = 0.0
+	player.charging = false
+	player.charge_time = 0.0
+	swing.active = false
+	player.input_lock = maxf(player.input_lock, lock)
+	if knockdown > 0.0:
+		player.knockdown = maxf(player.knockdown, knockdown)
+		player.knockdown_max = maxf(knockdown, 0.01)
 
 ## 钉在爪上挨的一下：主角躲不了，所以不看受击保护
 func gore_player(damage: float, ailment: String) -> void:

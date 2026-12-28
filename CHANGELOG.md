@@ -50,6 +50,48 @@
   - `exe/冷刃回廊.exe`：200,882,272 B，md5 `c723338af97fab14c3be440f9d85e084`，PE32+ 单文件（内嵌 pck）。
 - 构建产物未入库；本轮改动未 commit/push。
 
+## 2026-12-28 跃斩落地横剪优先结算伤害
+
+- **原因**：`leap_scissor` 落地触发震荡波 `0.5` 会先上 `0.85s` 无敌保护，挡掉紧随其后的 `1.5` 横剪，导致站在正面吃砸反而比只吃横剪少掉血。
+- **改动**（`Godot/spiders2d/reaper_ai.gd`）：`_slam_wave()` 判定时若主角同时处于同一招后续 `hit_on` 横剪扇形内，按 `act` 名称查表（去掉 `p2_` 前缀）优先以横剪伤害倍率 `1.5` 结算（并同样震飞倒地 + 屏震 + 触发 `0.85s` 无敌防止后续 `hit_on` 重复扣血）；仅在背面/侧面圈内不在横剪范围时结算震荡波 `0.5`。
+- **验证**（`Godot/tests/spider_reaper_test.gd`）：补充正面优先结算 `1.5` 与背面圈内结算 `0.5` 断言，`data_system_test.gd`（PASS）与 `spider_reaper_test.gd`（162 项，失败 0）通过。
+
+## 2026-12-28 调整葬刀蛛横剪与跃斩横剪伤害
+
+- **改动**（`Godot/data/enemies.json`）：`spider_reaper.reaper.attacks` 中 `scissor` 伤害倍率 `0.75 → 1.0`，`leap_scissor` 伤害倍率 `0.9 → 1.5`。
+- **验证**：`data_system_test.gd`（PASS）与 `spider_reaper_test.gd`（161 项，失败 0）通过。
+
+## 2026-12-28 震荡波击飞接入主角后仰倒地动画与 Boss 砸地振荡屏震
+
+- **原因**：原 `Hurt` 受击动画仅 0.33s 轻微后仰，配合震飞 110px 打击感偏弱，且缺少砸地屏幕震动。
+- **配置与数据**（`Godot/data/enemies.json`、`Godot/data_registry.gd`、`Godot/data/README.md`）：`slam_wave` 新增 `knockdown: 0.72`、`shake_scale: 3.5`、`shake_duration: 0.28`，并由 `DataRegistry._make_reaper()` 校验。
+- **后仰倒地与起身**（`Godot/run.gd`、`Godot/armed_motion.gd`）：`Run.Player` 新增 `knockdown` / `knockdown_max` / `knock_dir`，`knock_player()` 同步写入；倒地期间锁定输入，由 `armed_motion.gd` 复用现有 `DEFEAT`（`Defeat`）剪辑按「0–45% 快速后仰倒地 → 45–72% 短暂躺平 → 72–100% 倒播起身」播放，并朝向冲击波来源。
+- **屏幕震动**（`Godot/combat_feedback.gd`、`Godot/run.gd`、`Godot/Main.gd`、`Godot/spiders2d/reaper_ai.gd`）：`CombatFeedback` 新增独立 `trigger_shake(direction, scale, duration)`（带余震振荡衰减与整像素对齐，不影响常规受击单向短震）；`run.camera_shake` 信号连接至 `Main.gd`，由 `ReaperAi._slam_wave()` 在砸地瞬间触发。
+- **测试与验证**（`Godot/tests/spider_reaper_test.gd`）：`_slam_wave()` 补充 `knockdown` 与 `camera_shake` 校验；`data_system_test.gd`（PASS）与 `spider_reaper_test.gd`（161 项，失败 0）全部通过，RTX 4080 SUPER 实景录帧确认后仰→倒地→起身与振荡屏震表现正常。待真人试玩确认震幅与倒地时长手感。
+
+## 2026-12-28 葬刀蛛落地/砸地震荡波接入攻击判定与震飞主角
+
+- **原因**：让葬刀蛛跃斩落地与转阶段咆哮砸地的大圈震荡波具有真实攻击判定，击中未无敌的主角时将其向外震飞一段距离。
+- **配置与解析**（`Godot/data/enemies.json`、`Godot/data_registry.gd`、`Godot/data/README.md`）：`spider_reaper.reaper` 新增可选字段 `slam_wave`（`radius: 244.0` 与 `ground_slam` 2× 外圈半径一致、`damage: 0.5`、`knock_speed: 620.0`、`knock_drag: 6.5`、`lock: 0.22`）；`DataRegistry._make_reaper()` 解析并校验参数合法性。
+- **击飞与判定**（`Godot/run.gd`、`Godot/spiders2d/reaper_ai.gd`、`Godot/spiders2d/reaper_troop.gd`）：
+  - `Run.Player` 新增 `knock` 与 `knock_drag`，新增 `knock_player(velocity, drag, lock)`；每帧主角移动段统一经 `_move_player()` 推进击飞并指数衰减（不穿墙、不影响旧存档兼容）。
+  - `ReaperAi._slam_wave()` 在 `leap_scissor` / `p2_leap_scissor` 的 `land` 事件及 `phase2_enter` 的 `slam` 事件触发（`death` 不伤害主角）：按地面距离判定，未处于无敌/隐身/被钉住时扣血（二阶段附带毒）并沿远离圆心方向震飞与短暂硬直；闪避无敌帧与圈外可完整躲避。因受击自带 `0.85s` 无敌保护，吃中震荡波被震飞后不会再紧接着吃同招横剪。
+  - `ReaperTroop.draw_marks()` 在跃斩落地前绘制 `slam_wave.radius` 的淡色地面预警椭圆圈。
+- **测试与验证**（`Godot/tests/spider_reaper_test.gd`）：同步更新跃斩命中与绕背躲避断言，新增 `_slam_wave()` 覆盖圈内扣血震飞硬直、撞墙保护、无敌帧躲避、圈外不中、`phase2_enter` 砸地震飞与 `death` 砸地不伤人；`data_system_test.gd`（PASS）与 `spider_reaper_test.gd`（160 项，失败 0）全部通过。待真人试玩确认击飞距离、硬直时长与预警圈透明度手感。
+
+## 2026-12-28 葬刀蛛 Boss 接入 24° 俯角纯物理震地特效（走路轻震 + 跃斩重落地）
+
+- **原因**：为大体型 Boss「葬刀蛛」补充区分于爆炸特效的纯物理震地反馈（无火光、无火星、无高烟柱），覆盖沉重走路落步与跃起落地/重砸场景。
+- **新特效入库**（`art/spider-2d/tools/fx/own/{heavy-landing,ground-slam}.gd`、`list.json`、`run.sh`、`Godot/combat_fx/{heavy_landing,ground_slam}.png{,.import}`、`Godot/data/combat_fx.json`）：基于 `pixelfx-godot` 的 `impacts/heavy-landing` 与去爆炸冷灰版 `impacts/ground-slam`，按项目现有 24° 俯角管线（`Floor.SY = 0.4067`、`UP = 0.9135`）与 14 色硬边真像素导出（`fix_alpha_border=false`）：
+  - `heavy_landing`（`29×14`，15 帧，20 fps，紧凑单脚版）：去掉外层白圆圈，仅保留扁平受压点、浅凹与 4 条冷灰短裂纹、轻尘与 5 颗震跳小石子，适配单只步足脚尖。
+  - `ground_slam`（`243×99`，35 帧，20 fps，大体型 Boss 版）：游戏 2× 渲染尺寸 `486×198 px`（显著大于整只 Boss），去掉橙黄火光、火星与高耸烟柱，保留扁平冷白压闪、冷暗凹坑与 12 条放射干裂纹、双层同心 24° 冲击波圈、低矮滚尘环与 34 颗弹跳石块。
+  - `Godot/data/combat_fx.json` 保留原有 15 条记录不变，仅新增上述 2 条（共 17 条）。
+- **接入葬刀蛛动作**（`Godot/spiders2d/reaper_troop.gd`）：新增 `_bursts` 队列、`STEP_FX` / `SLAM_FX` 与 `Show.leg_air`，复用 `field.spiders.under` 画在角色脚下层：
+  - `walk` / `p2_walk` 对 `fposmod(time, seconds)` 取模读取 `shade.json` 六条步行腿的真实三维脚尖 `z` 高度，每条腿从悬空（`z > 0.45`）落回地面那一拍，按 `Vector2(tip.x, tip.y).rotated(facing * PI/4) * Vector2(1.0, TILT) * (scale / DOT)` 精确在对应脚尖像素处触发单脚 `heavy_landing`。
+  - `move.events` 命中 `land`（`leap_scissor` / `p2_leap_scissor`）或 `slam`（`phase2_enter`、`death`、`p2_death`）时在 Boss 脚下触发大圈 `ground_slam`。
+  - 切换房间时清空 `_bursts`。未改动任何判定、数值或音效配置。
+- **验证**：RTX 4080 SUPER Forward+ 实景渲染 8 向（E/SE/S/SW/W/NW/N/NE）走路与跃斩落地序列帧，确认每条腿落尘精准对齐脚尖、大圈冲击波完整包覆并大于整只 Boss 且无异常白块/遮挡；`data_system_test.gd`（PASS）与 `spider_reaper_test.gd`（151 项，失败 0）全部通过。待真人试玩确认步频密度与是否配屏震。
+
 ## 2026-12-27 葬刀蛛 Boss 接入分部位肉质与碰撞材质绑定（腿/镰刀臂金属）
 
 - **原因**：让葬刀蛛的蜘蛛腿和镰刀臂改为金属硬部位并绑定现有碰撞材质系统（`materials.json` + `material_hit`），同时实现分部位伤害倍率；给所有血肉材质（`flesh`、`dead_flesh`）关掉火花；并将甲壳类（`chitin`）血色改为红血（与 `flesh` 同色）。
