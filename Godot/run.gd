@@ -2112,6 +2112,11 @@ func _screen_angle(origin: Vector2, target: Vector2) -> float:
 	var d := target - origin
 	return d.angle() if d.length_squared() > 1e-8 else 0.0
 
+## 世界位移向量 dir（如 dash_dir / blink_dir，闪避与影袭按世界坐标位移）在当前主角位置处的屏幕方位角（屏幕系罗盘角）。
+## 凡是要把这个世界向量拿去当「朝向 / 瞄准角 / 镜头方位」用的地方都走这里，别直接 dir.angle()。
+func _world_dir_screen_angle(dir: Vector2) -> float:
+	return _screen_angle(player.pos, player.pos + dir)
+
 ## 剑气出波：贴图只有 8 个朝向，月牙必须沿贴图自身轴线飞（否则「月牙朝东、轨迹斜 20°」看起来就是偏移）。
 ## 先把屏幕瞄准角吸到最近的 45° 档位，再扇角补偿成世界发射方向；返回 {di, angle(屏幕), wdir(世界单位向量)}。
 func _qi_launch(origin: Vector2, aim_screen: float) -> Dictionary:
@@ -2127,7 +2132,7 @@ func facing_angle() -> float:
 	if swing.active:
 		return qi_octant_angle(swing.angle)
 	if player.dash_time > 0.0 and player.dash_dir.length() > 0.1:
-		return qi_octant_angle(_screen_angle(player.pos, player.pos + player.dash_dir))
+		return qi_octant_angle(_world_dir_screen_angle(player.dash_dir))
 	if player.move_dir.length() > 0.1:
 		return qi_octant_angle(player.move_dir.angle())
 	return qi_octant_angle(player.aim)
@@ -2662,7 +2667,7 @@ func _on_dash_end() -> void:
 		# 龙族：闪避收尾甩剑气要靠局外「御风」解锁；用来取消出招/蓄力的闪避不再自动甩剑气，保证取消后能正常移动
 		if meta.level_of("D3") > 0 and not canceled_attack:
 			# dash_dir 是世界位移向量，写回屏幕系瞄准角前先反投影（_qi_launch 会再吸附 45° 档并 fan 换算）
-			player.aim = _screen_angle(player.pos, player.pos + player.dash_dir)
+			player.aim = _world_dir_screen_angle(player.dash_dir)
 			start_swing(Data.move_index("wave"))
 			swing.charged = true
 	elif player.branch == BRANCH_DEMON:
@@ -2679,8 +2684,10 @@ func _blink_strike() -> void:
 	var far_blink: bool = player.level >= 15 and meta.level_of("M4") > 0
 	var reach: float = 96.0 * (1.5 if far_blink else 1.0)
 	var from := player.pos
+	# move_dir 是屏幕朝向向量：世界位移 blink_dir 先按起点反投影成屏幕方向，再写入
+	var screen_dir := _world_dir_screen_angle(player.blink_dir)
 	player.pos = _move_player(player.blink_dir * reach)
-	player.move_dir = player.blink_dir
+	player.move_dir = Vector2.from_angle(screen_dir)
 	var to := player.pos
 	player.blink_trail.assign([from, to])
 	hero_action.emit("blink_strike", false)
@@ -2768,7 +2775,8 @@ func _start_dash(movement: Vector2) -> void:
 		# player.aim 是屏幕系罗盘角，dash_dir 要的是世界位移方向：无方向输入时经扇角补偿换算，别把屏幕角直接当世界角
 		direction = Vector2.from_angle(_fan_angle(player.pos, player.aim))
 	player.dash_dir = direction.normalized()
-	player.move_dir = player.dash_dir
+	# dash_dir 是世界位移向量；move_dir 是屏幕朝向向量（朝向贴图 / facing_angle / 并列幻影 facing 都读它）
+	player.move_dir = Vector2.from_angle(_world_dir_screen_angle(player.dash_dir))
 	player.dash_origin = player.pos
 	player.dash_time = DASH_DURATION
 	player.dash_cooldown = DASH_COOLDOWN

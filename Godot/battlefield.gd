@@ -525,7 +525,7 @@ func update_walk_animation(previous_room_revision: int) -> void:
 		player_facing_row = _facing_row(player_motion_heading)
 	elif armed_motion_enabled and run.mode == Run.Mode.PLAY and run.player.hp > 0.0 \
 		and run.player.dash_time > 0.0 and not run.swing.active:
-		player_motion_heading = run.player.dash_dir.angle()
+		player_motion_heading = run._world_dir_screen_angle(run.player.dash_dir)
 	elif run.mode == Run.Mode.PLAY and not _show_attack_pose() and not run.movement_input.is_zero_approx():
 		player_motion_heading = run.movement_input.angle()
 		player_facing_row = _facing_row(player_motion_heading)
@@ -1726,7 +1726,7 @@ func _draw_blink_afterimage() -> void:
 		# 主体近白偏粉，闪烁时更亮
 		draw_texture_rect(tex, dest, false, Color(1.0, 0.78, 0.76, (0.78 + 0.22 * flash) * fade))
 	else:
-		var facing := _facing_row(player.blink_dir.angle())
+		var facing := _facing_row(run._screen_angle(player.afterimage_pos, player.afterimage_pos + player.blink_dir))
 		var tint := Color(1.0, 0.42, 0.46, (0.55 + 0.45 * flash) * fade)
 		_draw_swordsman(player.afterimage_pos, facing, 0, tint)
 
