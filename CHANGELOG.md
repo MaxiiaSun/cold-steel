@@ -9,6 +9,12 @@
 - **手机端普攻改按主角面朝方向（`Godot/Main.gd`、`Godot/touch_controls.gd`、`Godot/run.gd`）**：触屏「斩」键只负责出招，删掉 `touch_controls.aim_vec` 的拖动瞄准与方向指示线、删掉 `Main._resolve_aim` 的「拖动定向 / 轻触自动瞄最近敌人」逻辑；普攻与蓄力起手统一取 `run.facing_angle()`（蓄力看 aim、出招看招式朝向、闪避看冲刺方向，否则看最后移动方向，并吸到 8 向档位，与朝向贴图一致）。PC 端 WASD/方向键出招同样吸 8 向；鼠标左/右键仍按鼠标屏幕方向瞄准。
 - **测试**：`tests/qi_collision_test.gd` 改为逐向轮廓断言（E 前缘/翼宽、S/N 透视压缩形状差异、`_qi_launch` 22°/23° 吸附档位、`qi_di` 存档往返）；headless 回归：`qi_collision_test`、`attack_token_test`、`migration_smoke`、`data_system_test`、`spider_reaper_test`（162 项）、`spider_combat_test`、`treasure_smoke_test`、`jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test`、`cavern_layout_test` 全部通过。
 - **版本**：`export_presets.cfg` 升至 `version/code=101`、`version/name="2.00"`、Windows `file_version/product_version="2.00.0.0"`。
+- **独立审核（子 Agent 只读复审，多轮）**：第 1 轮抓到闪避无输入时把屏幕 aim 当世界位移、龙族 D3 收尾剑气把世界 dash_dir 角写回屏幕 aim；第 2 轮抓到 `dash_dir` 改为世界向量后 `move_dir`、3D 剑士闪避朝向（`battlefield.player_motion_heading`、`armed_motion` DODGE `_heading`）仍直接用 `dash_dir.angle()`；修法：新增 `run._world_dir_screen_angle(dir) = _screen_angle(pos, pos+dir)` 统一收口，`dash_dir`/`blink_dir` 只作世界位移，`move_dir`/朝向/镜头方位一律走该函数；魔族残影朝向按 `afterimage_pos` 换算。最终复审 PASS（360 采样：闪避位移 0.0001°、闪避中/后 `facing_angle` 错判 0/360、并列幻影 facing/heading 0 错判、headless 回归全过）。
+- **已知小项（不阻塞）**：pre-2.00 老存档里 `smoke_angle`/`swing.angle`/`dash_dir` 仍是世界角，升级瞬间的旧快照可能有 ≤1 档偏差，新存档正常；击飞倒地 `knock_dir` 镜头方位仍是既有世界角用法，未在本版改动。
+- **构建 v2.00**：
+  - `apk/冷刃回廊.apk`：125,067,637 B，md5 `d16cf29765f2ad71fd3b33899ce74f94`，versionCode 101 / versionName 2.00。
+  - `exe/冷刃回廊.exe`：200,941,112 B，md5 `b8f55cde32d1c9f5ea17b7e9dae2f9a5`。
+- 构建产物未入库；本轮改动已本地提交（v1.99 与 v2.00 均尚未 push）。
 
 ## 2026-12-28 攻击令牌攻击后休眠 1.5 秒再发放 + 手机端蓄力改按角色面前方向起手 + 构建 v1.99（versionCode 100）
 
