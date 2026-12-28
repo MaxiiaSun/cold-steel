@@ -7,7 +7,7 @@
 - **血瓶进商店刷新池（`Godot/data/items.json`、`Godot/data_registry.gd`、`Godot/run.gd`、`Godot/battlefield.gd`、`Godot/pc_hub_ui.gd`）**：新增消耗品道具 `blood_vial`「血瓶」，8 金、立即回复 1 点生命，`consumable=true`。仅商店 3 个商品格的刷新池追加血瓶（可同时刷出多瓶），宝箱二选一 / 奇遇奖励池与图鉴奇珍 9 种不变；场景内画独立红玻璃瓶图标，靠近提示「血瓶 · 回复 1 点生命 · 8 金」。受伤时按购买键回 1 血并消耗商品；满血时不显示购买提示、不能买。商店固定 2 件不同宝物与 3 件商品数量不变。
 - **测试**：新增 `Godot/tests/floor1_rules_test.gd`（第一层固定 1 商店、商店固定 3 商品 + 2 不同宝物、血瓶可刷出、买血瓶回 1 血扣 8 金、满血不卖、Boss 房前一间可预知且进入后取消）；`data_system_test`（物品数 9→10 并校验血瓶为消耗品）、`migration_smoke`（购买测试避开满血血瓶）同步更新。回归通过：floor1_rules_test / data_system_test / treasure_smoke_test / migration_smoke / cavern_layout_test / cavern_props_test。
 - **版本**：`export_presets.cfg` 升至 `version/code=103`、`version/name="2.02"`、Windows `file_version/product_version="2.02.0.0"`。
-- **构建**：（待填）
+- **构建**：APK `冷刃回廊.apk`（132,901,610 B，md5 `762cbd1917454b8855f00eea74fc381d`，versionCode 103 / 2.02）；EXE `冷刃回廊.exe`（231,432,864 B，md5 `89e50d9a26d7e0565358c411f580f504`，需与同目录 `libspine_godot.windows.template_release.x86_64.dll` 一起使用）。
 
 ## 2026-12-28 高物遮挡：怪物被挡住的部分不再画在摆件上，改为白色半透明剪影 + 剑气对地图环境的判定缩小（v2.01，versionCode 102）
 
