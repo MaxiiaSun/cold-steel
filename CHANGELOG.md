@@ -1,5 +1,16 @@
 # 开发记录
 
+## 2026-12-28 合并 GitHub origin/master（PR #16 葬刀蛛分部位肉质/碰撞材质）+ 构建 v1.97（versionCode 98）
+
+- **来源**：MaxiiaSun 提交 `b5115ac`「葬刀蛛分部位肉质与碰撞材质绑定，血肉禁火花，甲壳改红血」与合并提交 `7eb17ff`（PR #16）。
+- **合并**：本地 `master`（`953a09f`，v1.96 剑气轮廓碰撞 + 消散/残辉 + PC 拉伸月牙修复）与 `origin/master` 合并为 `c226d0f`；`CHANGELOG.md` 与 `Godot/run.gd` 两边都改到，手工保留双方改动（本地 `QI_OUTLINE_RADII` 轮廓碰撞、`afterglow` 残辉/消散逻辑 + 远端 `hit_material` 肉质/材质受击与禁止火花逻辑），无冲突残留标记。带入远端 `combat_feedback.gd`、`data_registry.gd`、`data/enemies.json`、`data/materials.json`、`spiders2d/reaper_ai.gd` 与相关测试。
+- **回归**：headless `--import` 干净；`attack_token_test`、`qi_collision_test`、`migration_smoke`、`data_system_test`、`spider_reaper_test`（葬刀蛛规则 151 项 0 失败）、`spider_combat_test` 全部通过。
+- **版本**：`export_presets.cfg` 升至 `version/code=98`、`version/name="1.97"`、Windows `file_version/product_version="1.97.0.0"`。
+- **构建 v1.97**：
+  - `apk/冷刃回廊.apk`：125,018,067 B，md5 `78b08c2568e21e6c3020d3294ffe3bdb`，aapt2 确认 versionCode 98 / versionName 1.97。
+  - `exe/冷刃回廊.exe`：200,895,168 B，md5 `65f1919c592c0461ebfff7d5ba8acb90`。
+- 构建产物未入库；本轮改动已本地提交，未 push。
+
 ## 2026-12-28 修复「剑气很短就消失（像碰到地图）」+ 撞墙消散/残辉动画（v1.96，versionCode 97）
 
 - **现象**：① 蛛巢深渊里贴墙/走廊放剑气，明明没碰到石头，月牙刚出手就在原地消散；② 撞到硬材质（墙/摆件）后剑气只是 0.1 秒原地线性淡出，没有消散动画，也没有残辉。
