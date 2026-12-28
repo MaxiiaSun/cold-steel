@@ -132,6 +132,8 @@ const QI_OUTLINE_DIRS := [
 		[0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.31, 0.33, 0.35, 0.39, 0.45, 0.53, 0.64, 0.60, 0.59],
 	],
 ]
+const QI_ENV_SCALE := 0.72               # 剑气对「地图环境」（实心墙 / 关着的门 / 石头等硬摆件）的判定缩放：轮廓朝前缘内侧收拢到 72%，
+                                         # 两翼/后缘明显收窄、前缘只微退；对敌人 / 虫卵 / 敌方弹体仍用完整轮廓，判定不变
 const QI_DISSIPATE_TIME := 0.28          # 撞硬材质后的消散动画时长（停在原地：贴图推进到碎散帧 + 外扩淡出，与 battlefield.gd 一致）
 const QI_AFTERGLOW_TIME := 0.50          # 消散动画结束后的残辉（月牙余辉在撞击处缓褪，与 battlefield.gd 一致）
 const HARD_FIXTURE_MATERIALS := ["metal", "stone", "bone", "wood", "crystal", "light_metal", "shield"]
@@ -3032,19 +3034,24 @@ func _wave_di(wave: Shot) -> int:
 ## 剑气轮廓 → 世界坐标多边形：贴图是画在屏幕上的（格子中心 = to_screen(center)，大小按 near(wave.pos) 缩放），
 ## 所以把贴图格坐标里的轮廓逐点 get 到屏幕、再用 to_map 反投影回地面：看到哪里打到哪里。
 ## 没有 HD-2D 洞窟（非蛛巢 / 无头测试）时屏幕=世界，直接 center + 轮廓*R。
-func _wave_polygon(metrics: Dictionary, frame: int, di: int, wave_pos: Vector2) -> PackedVector2Array:
+func _wave_polygon(metrics: Dictionary, frame: int, di: int, wave_pos: Vector2, shrink := 1.0) -> PackedVector2Array:
 	var center: Vector2 = metrics.center
 	var radius: float = metrics.radius
 	var poly := PackedVector2Array()
+	# shrink < 1（只用于地图环境）：轮廓朝「月牙前缘内侧 1R 处」收拢——两翼与后缘明显收窄，前缘只退一点，
+	# 既不容易被身旁的石头/墙翼擦到，也不会让 wave.pos 插进墙里（测试要求贴图前缘先碰到墙）
+	var pivot := Vector2.from_angle(float(di) * PI * 0.25) * 1.0 if shrink < 1.0 else Vector2.ZERO
 	var bf = battlefield
 	if bf != null and bf.cavern != null:
 		var k: float = bf._near(wave_pos)
 		var s0: Vector2 = bf.to_screen(center)
 		for p in qi_outline(di, frame):
-			poly.append(bf.to_map(s0 + p * (radius * k)))
+			var q: Vector2 = p if shrink >= 1.0 else pivot + (p - pivot) * shrink
+			poly.append(bf.to_map(s0 + q * (radius * k)))
 	else:
 		for p in qi_outline(di, frame):
-			poly.append(center + p * radius)
+			var q: Vector2 = p if shrink >= 1.0 else pivot + (p - pivot) * shrink
+			poly.append(center + q * radius)
 	return poly
 
 
@@ -3069,8 +3076,9 @@ func _arc_polygon_touches_circle(poly: PackedVector2Array, point: Vector2, circl
 	return false
 
 
-func _wave_sweep_polygons(wave: Shot, from_pos: Vector2) -> Array[PackedVector2Array]:
+func _wave_sweep_polygons(wave: Shot, from_pos: Vector2, shrink := 1.0) -> Array[PackedVector2Array]:
 	# 剑气一帧要飞 7~10 像素，按轨迹每 4 像素采样一次，避免薄月牙从目标身上“跳过去”
+	# shrink < 1 只给地图环境（墙 / 硬摆件）用：判定轮廓绕弧心缩小；打怪 / 虫卵 / 弹体传 1.0 不缩
 	var polys: Array[PackedVector2Array] = []
 	var frame := _wave_frame(wave)
 	var di := _wave_di(wave)
@@ -3080,7 +3088,7 @@ func _wave_sweep_polygons(wave: Shot, from_pos: Vector2) -> Array[PackedVector2A
 		var sample_pos := from_pos.lerp(wave.pos, float(s) / float(samples))
 		var metrics := _wave_metrics(wave, sample_pos)
 		if not metrics.is_empty():
-			polys.append(_wave_polygon(metrics, frame, di, sample_pos))
+			polys.append(_wave_polygon(metrics, frame, di, sample_pos, shrink))
 	return polys
 
 
@@ -3098,7 +3106,7 @@ func _wave_wall_contact(wave: Shot, from_pos: Vector2) -> Vector2:
 		var m := _wave_metrics(wave, at)
 		if m.is_empty():
 			continue
-		var poly := _wave_polygon(m, frame, di, at)
+		var poly := _wave_polygon(m, frame, di, at, QI_ENV_SCALE)
 		var lo := Vector2(INF, INF)
 		var hi := Vector2(-INF, -INF)
 		for p: Vector2 in poly:
@@ -3223,9 +3231,11 @@ func update_waves(dt: float) -> void:
 			wave.egg_hits.append(egg)
 			_damage_egg(egg, heading)
 		# 月牙碰到硬质摆件（石 / 金属 / 晶体 / 骨 / 木）：这一下照样结算到摆件上，然后剑气进入消散
-		var hard_fixture: bool = not wave.pierce and _wave_hard_fixture(wave, sweep)
+		# 环境判定用缩小后的轮廓（QI_ENV_SCALE），比贴图视觉边缘更晚才撞上；对怪仍用上面的完整 sweep
+		var env_sweep := _wave_sweep_polygons(wave, prev_pos, QI_ENV_SCALE)
+		var hard_fixture: bool = not wave.pierce and _wave_hard_fixture(wave, env_sweep)
 		_strike_fixtures(func(at: Vector2, radius: float) -> bool:
-			for poly in sweep:
+			for poly in env_sweep:
 				if _arc_polygon_touches_circle(poly, at, radius):
 					return true
 			return false, wave.fixture_hits, wave.pos - heading * 60.0)

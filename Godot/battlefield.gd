@@ -255,12 +255,15 @@ var view_focus := Vector2.ZERO        ## 镜头对准的地图位置
 var _view_revision := -1
 var _over := Node2D.new()             ## 高物层：半透明地盖在被挡住的角色上
 var _over_alpha := 0.0
+var _xray := Node2D.new()             ## 高物遮挡 X 光层：被身前高物挡住的那部分敌人画成白色半透明（盖在 _over 之上）
+var _xray_mat := ShaderMaterial.new()
 var _front := ColorRect.new()         ## 洞顶垂挂的前景：盖在角色上、后期之下
 var _post := ColorRect.new()          ## 移轴、暗角、色散、颗粒：盖在场景和角色上、界面之下
 var _entity_mat := ShaderMaterial.new()
 var _base := Transform2D.IDENTITY     ## 当前正在画的东西的透视，见 plant()
 const SCREEN_CENTER := Vector2(480, 300)
 const OVER_ALPHA := 0.55
+const XRAY_ALPHA := 0.55              ## 被高物挡住的敌人画成白色半透明的浓度
 const SHADE_FOOT := 5.0               ## 主角脚底在判定圆心下面几像素
 var _light := SpiderBaker.light()
 
@@ -306,6 +309,12 @@ func _ready() -> void:
 	_over.visible = false
 	_over.draw.connect(_draw_over)
 	add_child(_over)                                     # 高物遮挡层：在前后层发光之后 —— 摆件能盖住剑气
+	_xray.visible = false
+	_xray.draw.connect(_draw_xray)
+	_xray_mat.shader = preload("res://cavern/xray.gdshader")
+	_xray_mat.set_shader_parameter("xray_alpha", XRAY_ALPHA)
+	_xray.material = _xray_mat
+	add_child(_xray)                                     # X 光层：被高物挡住的敌人只留白色半透明剪影，在遮挡层之上、洞顶前景之下
 	_front.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_front.visible = false
 	var front_mat := ShaderMaterial.new()
@@ -334,7 +343,7 @@ func _sync_cavern(dt: float) -> void:
 		_view_revision = -1
 		run.fixture_hit.connect(cavern.hit_fixture)
 		(_front.material as ShaderMaterial).set_shader_parameter("front", cavern.front_view.get_texture())
-		for mat: ShaderMaterial in [_entity_mat, spiders.over.material]:
+		for mat: ShaderMaterial in [_entity_mat, spiders.over.material, _xray_mat]:
 			mat.set_shader_parameter("cover_tex", cavern.over_view.get_texture())
 		_qi_cover_tex = cavern.over_view.get_texture()
 		for mat: ShaderMaterial in _qi_materials(true):
@@ -377,6 +386,7 @@ func drop_cavern() -> void:
 	katana.use_parent_material = false
 	background.visible = true
 	_over.visible = false
+	_xray.visible = false
 	_post.visible = false
 	_front.visible = false
 	_over_alpha = 0.0
@@ -474,9 +484,8 @@ func _refresh_over() -> void:
 	var others: Array[Vector2] = []
 	var masked := []
 	for enemy in run.enemies:
-		if enemy.ai == "spider":
-			masked.append([enemy.pos, spiders.half_width(enemy)])
-		else:
+		masked.append([enemy.pos, _enemy_cover_half(enemy)])
+		if enemy.ai != "spider":
 			others.append(enemy.pos)
 	# 剑气也算遮挡物：飞过高物身后时把该高物打开，高物层（over_view）才能盖住剑气
 	var waves: Array[Vector2] = []
@@ -486,6 +495,15 @@ func _refresh_over() -> void:
 	var active := cavern.update_occluders(run.player.pos, others, masked, waves)
 	_over_alpha = move_toward(_over_alpha, OVER_ALPHA if active else 0.0, get_process_delta_time() * 5.0)
 	_over.visible = _over_alpha > 0.0
+	# 有敌人被高物挡住时，把被挡住的那部分画成白色半透明剪影（每帧重画，姿势跟着敌人走）
+	var xray := false
+	for enemy: Run.Enemy in run.enemies:
+		if enemy.hp > 0.0 and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
+			xray = true
+			break
+	_xray.visible = xray
+	if xray:
+		_xray.queue_redraw()
 	var view := cavern.over_view
 	if not _over.visible and not cavern.any_occluder():
 		view.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -502,6 +520,48 @@ func _draw_over() -> void:
 	var rect := get_viewport_rect()
 	_over.draw_texture_rect(cavern.over_view.get_texture(),
 		Rect2(-_over.get_global_transform().origin, rect.size), false, Color(1, 1, 1, _over_alpha))
+
+## 敌人「会被身前高物挡住」的判定半宽（地图像素）：决定要不要把挡路的高物算进遮挡层、以及挖掉多少
+func _enemy_cover_half(enemy: Run.Enemy) -> float:
+	if enemy.ai == "spider":
+		return spiders.half_width(enemy)
+	if enemy.ai == "reaper":
+		return reapers.half_width(enemy)
+	if enemy.ai == "soldier":
+		return maxf(enemy.radius * 1.6, 24.0)
+	if run.dungeon.theme == 1 and enemy.type == Run.EnemyType.BOSS:
+		return enemy.radius * 2.0
+	return maxf(enemy.radius * 1.4, 10.0)
+
+
+## X 光层绘制：只画当前正被高物挡住的敌人（着色器再按高物层 alpha 只留被挡像素 → 白色半透明）
+func _draw_xray() -> void:
+	if cavern == null:
+		return
+	var on: CanvasItem = _xray
+	for enemy: Run.Enemy in run.enemies:
+		if enemy.hp <= 0.0:
+			continue
+		if not cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
+			continue
+		_draw_enemy_xray(on, enemy)
+
+
+func _draw_enemy_xray(on: CanvasItem, enemy: Run.Enemy) -> void:
+	if enemy.ai == "soldier" and skeleton_squad != null:
+		var foot := enemy.pos + Vector2(0.0, enemy.radius * 0.6)
+		if skeleton_squad.draw_xray(on, enemy, foot, Color.WHITE):
+			return
+	if enemy.ai == "spider":
+		spiders.draw_xray(on, enemy)
+		return
+	if enemy.ai == "reaper" and reapers.ready_for(enemy):
+		reapers.draw_xray(on, enemy)
+		return
+	if run.dungeon.theme == 1 and enemy.type == Run.EnemyType.BOSS:
+		_draw_broodmother_xray(on, enemy)
+		return
+	on.draw_circle(enemy.pos, maxf(enemy.radius, 8.0), Color.WHITE)
 
 func update_walk_animation(previous_room_revision: int) -> void:
 	if previous_room_revision != run.room_revision:
@@ -1823,8 +1883,34 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 				Color("#d96970"), 2.0, true)
 		elif enemy.telegraph > 0.0:
 			draw_arc(pos, r + 7.0, 0.0, TAU, 22, Color("#fac086"), 2.0, true)
-	var tex := sheet
+	var pick := _spider_sheet_pick(enemy, hit_sheet, death_sheet, windup_sheet, attack_sheet, frames, fps, dir)
+	var tex: Texture2D = pick.tex
+	var frame: int = pick.frame
+	var tint := Color.WHITE.lerp(Data.enemy_color(enemy.type), tint_mix)
+	# 地砖偏暗：整体提亮，让蜘蛛从背景里衬出来
+	if cavern != null and enemy.type != Run.EnemyType.BOSS:
+		boost *= float(cavern.look.enemy_boost)
+	tint = Color(tint.r * boost.r, tint.g * boost.g, tint.b * boost.b, fade)
+	# 受击帧提亮一点，配合肉质受击反馈
+	if hit_flash > 0.0:
+		tint = tint.lerp(Color(1.45, 1.32, 1.18, fade), 0.35 * hit_flash)
+	# 站在高物身后时按高物层挖空（被挡的那部分交给 X 光层画白色半透明剪影）
+	if not dead and cavern != null and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
+		tint.a = SpiderArt.pack_alpha(tint.a, SpiderArt.COVERED)
+	# 烘焙帧在格子里只占约 72%，显示框放大到 body_factor × side 才和旧贴图观感相当
+	var body := side * body_factor
+	var scale := body / float(cell)
+	var source := Rect2(Vector2(frame * cell, dir * cell), Vector2(cell, cell))
+	var dest := Rect2(pos - anchor * scale, Vector2(body, body))
+	# 烘焙时已带 1px 墨线描边，这里不再额外叠偏移半透明层（BOSS 放大后会被看成残影）
+	draw_texture_rect_region(tex, dest, source, tint)
+
+## 蜘蛛八向图集这一帧用哪张表、第几帧、哪一行朝向（普通绘制与 X 光剪影共用）
+func _spider_sheet_pick(enemy: Run.Enemy, hit_sheet: Texture2D, death_sheet: Texture2D,
+		windup_sheet: Texture2D, attack_sheet: Texture2D, frames: int, fps: float, dir: int) -> Dictionary:
+	var tex: Texture2D = null
 	var frame := 0
+	var dead: bool = enemy.hp <= 0.0
 	if dead:
 		tex = death_sheet
 		var elapsed := clampf(1.0 - enemy.death / SPIDER_DEATH_TIME, 0.0, 1.0)
@@ -1864,21 +1950,23 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 		frame = clampi(int(elapsed * SPIDER_ATTACK_FRAMES), 0, SPIDER_ATTACK_FRAMES - 1)
 	elif enemy.stride > 0.12:
 		frame = int(enemy.walk_time * fps) % frames
-	var tint := Color.WHITE.lerp(Data.enemy_color(enemy.type), tint_mix)
-	# 地砖偏暗：整体提亮，让蜘蛛从背景里衬出来
-	if cavern != null and enemy.type != Run.EnemyType.BOSS:
-		boost *= float(cavern.look.enemy_boost)
-	tint = Color(tint.r * boost.r, tint.g * boost.g, tint.b * boost.b, fade)
-	# 受击帧提亮一点，配合肉质受击反馈
-	if hit_flash > 0.0:
-		tint = tint.lerp(Color(1.45, 1.32, 1.18, fade), 0.35 * hit_flash)
-	# 烘焙帧在格子里只占约 72%，显示框放大到 body_factor × side 才和旧贴图观感相当
-	var body := side * body_factor
-	var scale := body / float(cell)
-	var source := Rect2(Vector2(frame * cell, dir * cell), Vector2(cell, cell))
-	var dest := Rect2(pos - anchor * scale, Vector2(body, body))
-	# 烘焙时已带 1px 墨线描边，这里不再额外叠偏移半透明层（BOSS 放大后会被看成残影）
-	draw_texture_rect_region(tex, dest, source, tint)
+	return {"tex": tex, "frame": frame, "dir": dir}
+
+
+## BOSS 母蛛被高物挡住的部分：白色半透明剪影（X 光层），帧与普通绘制同一套选择
+func _draw_broodmother_xray(on: CanvasItem, enemy: Run.Enemy) -> void:
+	var fade := 1.0 if enemy.hp > 0.0 else clampf(enemy.death / 0.12, 0.0, 1.0)
+	var side := 2.9 * enemy.radius * (1.0 - 0.10 * (1.0 - fade))
+	var body := side * 3.0
+	var scale := body / float(BROOD_CELL)
+	var heading := enemy.facing if enemy.facing.length() > 0.1 else Vector2(0.0, 1.0)
+	var dir := posmod(roundi(heading.angle() / (TAU / 8.0)), 8)
+	var pick := _spider_sheet_pick(enemy, BROOD_HIT_SHEET, BROOD_DEATH_SHEET, BROOD_WINDUP_SHEET,
+		BROOD_ATTACK_SHEET, BROOD_FRAMES, BROOD_FPS, dir)
+	var source := Rect2(Vector2(float(pick.frame) * BROOD_CELL, float(pick.dir) * BROOD_CELL), Vector2(BROOD_CELL, BROOD_CELL))
+	var dest := Rect2(enemy.pos - BROOD_ANCHOR * scale, Vector2(body, body))
+	on.draw_texture_rect_region(pick.tex, dest, source, Color(1.0, 1.0, 1.0, fade))
+
 
 func _draw_soldier(enemy: Run.Enemy) -> bool:
 	var pos := enemy.pos
@@ -1898,8 +1986,11 @@ func _draw_soldier(enemy: Run.Enemy) -> bool:
 	var fade := 1.0 if alive else clampf(enemy.death / 0.3, 0.0, 1.0)
 	draw_ellipse_shadow(pos, r, 0.55 * fade)
 	var flash := clampf(enemy.hurt / 0.22, 0.0, 1.0) * 0.7
-	if skeleton_squad == null or not skeleton_squad.draw_enemy(self, enemy, foot,
-		Color(1.0 + flash, 1.0 + flash, 1.0 + flash, fade)):
+	# 站在高物身后时把透明度打包成「按高物层挖空」的编码（着色器里只留没被挡的像素），不再整只画在柱子上面
+	var soldier_tint := Color(1.0 + flash, 1.0 + flash, 1.0 + flash, fade)
+	if cavern != null and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
+		soldier_tint.a = SpiderArt.pack_alpha(fade, SpiderArt.COVERED)
+	if skeleton_squad == null or not skeleton_squad.draw_enemy(self, enemy, foot, soldier_tint):
 		return false
 	if alive and enemy.hp < enemy.max_hp:
 		var bar := Rect2(pos + Vector2(-r, -74), Vector2(r * 2, 3))

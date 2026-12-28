@@ -1,5 +1,15 @@
 # 开发记录
 
+## 2026-12-28 高物遮挡：怪物被挡住的部分不再画在摆件上，改为白色半透明剪影 + 剑气对地图环境的判定缩小（v2.01，versionCode 102）
+
+- **怪物高物遮挡挖空（`Godot/battlefield.gd`、`Godot/spiders2d/reaper_troop.gd`、`Godot/spiders2d/spider_troop.gd`、`Godot/skeleton_squad.gd`）**：此前只有小蜘蛛按高物层 `cover_tex` 挖空，葬刀蛛（`ReaperTroop._stamp`）、骷髅兵（`_draw_soldier`）、BOSS 母蛛图集都把完整彩色贴图画在高物（柱子/岩石）上面。
+  - 新增 `battlefield._enemy_cover_half(enemy)` 统一各怪的高物遮挡判定半宽（小蜘蛛 `half_width`、葬刀蛛按 `hurt_radius*1.25`、骷髅 `radius*1.6`、BOSS `radius*2`），`_refresh_over` 把所有怪都按这个半宽登记进 `update_occluders` 的 masked 列表（不触发整层半透明 veil，只打开挡路的高物）。
+  - 葬刀蛛 / 骷髅 / 母蛛被高物挡住时把透明度打包为 `SpiderArt.pack_alpha(alpha, SpiderArt.COVERED)`，在 `entities.gdshader` 里按 `cover_tex` 挖掉被挡像素；`ReaperTroop._stamp` 只对景深虚化（软半径 < 7.99）外扩 `SOFT_PAD`，遮挡挖空不再外扩取样。
+- **高物遮挡白色半透明剪影（新增 `Godot/cavern/xray.gdshader`，`battlefield._xray` 层）**：在 `_over`（高物层）之上、`_front`（洞顶前景）之下新增 `_xray` 画布，材质 `xray.gdshader` 只保留「贴图 alpha × 高物层 cover_tex alpha」的像素并输出白色半透明（`XRAY_ALPHA=0.55`）。`_refresh_over` 每帧检测有敌人被 `cavern.covers()` 挡住就显示并重画；`_draw_enemy_xray` 按怪种分别调 `SpiderTroop.draw_xray` / `ReaperTroop.draw_xray` / `SkeletonSquad.draw_xray` / `_draw_broodmother_xray`（帧选择与普通绘制共用新抽出的 `_spider_sheet_pick`），兜底画白色圆。玩家仍保持原有遮挡行为不动。
+- **剑气对地图环境判定缩小、对怪不变（`Godot/run.gd`、`Godot/tests/qi_collision_test.gd`）**：新增 `QI_ENV_SCALE=0.72`；`_wave_polygon` / `_wave_sweep_polygons` 增加 `shrink` 参数，环境用时把轮廓朝「月牙前缘内侧 1R 处」收拢到 72%（两翼/后缘明显收窄、前缘只微退，`wave.pos` 不会插进墙里）；`_wave_wall_contact`（实心墙/关着的门）与 `_wave_hard_fixture` / `_strike_fixtures`（石/金属/晶体/骨/木等硬摆件）改用缩小轮廓；敌人（含葬刀蛛分部位 `ReaperAi.hit_in_polygons`）、虫卵、敌方弹体仍用完整 `sweep`，判定不变。新增 `_test_env_shrink_not_enemy`（面积明显缩小、前缘微退、只被完整轮廓擦到的侧向小怪仍被命中）。
+- **手动渲染验证（xvfb + OpenGL 软渲染截图）**：在蛛巢房间把骷髅兵 + 小蜘蛛放到柱子正后方，被柱子盖住的部分只显示白色半透明剪影，柱子外的部分仍是正常彩色贴图；剑气相关 headless 回归全过（qi_collision / attack_token / migration_smoke / data_system / spider_reaper 162 项 / spider_combat / treasure_smoke / jux_phantom / jux_blink / demon_rage_pursuit / cavern_layout / cavern_props）。
+- **版本**：`export_presets.cfg` 升至 `version/code=102`、`version/name="2.01"`、Windows `file_version/product_version="2.01.0.0"`。
+
 ## 2026-12-28 剑气八向偏移修正（屏幕系罗盘角统一 + 逐向贴图轮廓碰撞）+ 手机端普攻改按主角面前方向 + 构建 v2.00（versionCode 101）
 
 - **剑气流向/偏移根因（`Godot/Main.gd`、`Godot/run.gd`、`Godot/battlefield.gd`）**：此前瞄准角混用了两套坐标系——鼠标 `to_map(mouse)` 给的是「世界方向」，而朝向贴图、剑气 8 向图集和 `fan_world_dir` 扇角补偿都是按「屏幕方向」定义的，HD-2D 24° 俯角下两者最多差二十多度，屏幕正下打出去会斜一截，且八向选图会选到相邻档位（如正下被算成 115°→选 SW 贴图，月牙和轨迹不共轴）。

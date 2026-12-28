@@ -195,6 +195,72 @@ func _test_dissipate_afterglow_timing() -> void:
 	_check(not (wave in run.waves), "残辉结束后剑气应从 waves 移除")
 
 
+func _test_env_shrink_not_enemy() -> void:
+	# v2.01：剑气对地图环境的判定轮廓缩小（QI_ENV_SCALE），对敌人的判定不变
+	var run := _flat_run()
+	var p := run.player.pos
+	var lane_y := p.y + 19.0
+	var wave := _make_wave(run, Vector2(p.x, lane_y), 0.0, 3.0)
+	wave.life = wave.max_life - 0.40                    # 第 4 帧（月牙展开最大，侧翼最容易看出差别）
+	var frame := run._wave_frame(wave)
+	var di := run._wave_di(wave)
+	var m := run._wave_metrics(wave)
+	var full := run._wave_polygon(m, frame, di, wave.pos, 1.0)
+	var env := run._wave_polygon(m, frame, di, wave.pos, Run.QI_ENV_SCALE)
+	_check(Run.QI_ENV_SCALE > 0.4 and Run.QI_ENV_SCALE < 0.95, "环境判定缩放应在 0.4~0.95，实际 %.2f" % Run.QI_ENV_SCALE)
+	# 面积应明显缩小
+	var area_full := absf(_poly_area(full))
+	var area_env := absf(_poly_area(env))
+	_check(area_env < area_full * 0.75, "环境判定轮廓面积应明显小于完整轮廓（%.0f vs %.0f）" % [area_env, area_full])
+	# 前缘只微退（wave.pos 前方仍留安全距离，不会插进墙里）
+	var front_full := -INF
+	var front_env := -INF
+	for q: Vector2 in full:
+		front_full = maxf(front_full, q.x)
+	for q: Vector2 in env:
+		front_env = maxf(front_env, q.x)
+	_check(front_env > front_full - 12.0, "环境轮廓前缘不应比完整轮廓多退 12px 以上（%.1f vs %.1f）" % [front_env, front_full])
+	# 找一个「完整轮廓能擦到、环境轮廓擦不到」的侧向位置放小怪：实际飞行仍必须命中（对怪判定不缩）
+	var enemy_pos := Vector2.INF
+	var radius: float = m.radius
+	for k in 60:
+		var side_off: float = radius * (0.20 + 0.01 * float(k)) * (1.0 if k % 2 == 0 else -1.0)
+		for ahead in 16:
+			var at: Vector2 = wave.pos + Vector2(radius * (-0.4 + 0.1 * float(ahead)), side_off)
+			if not _touches(full, at, 13.0):
+				continue
+			if _touches(env, at, 13.0):
+				continue
+			enemy_pos = at
+			break
+		if enemy_pos != Vector2.INF:
+			break
+	_check(enemy_pos != Vector2.INF, "测试布置：应存在只被完整轮廓擦到、环境轮廓擦不到的侧向点")
+	if enemy_pos != Vector2.INF:
+		var run2 := _flat_run()
+		var npc := run2.spawn_enemy(Run.EnemyType.SKELETON, enemy_pos)
+		npc.phase_time = 0.0
+		var hp0: float = npc.hp
+		var wave2 := _make_wave(run2, Vector2(run2.player.pos.x, lane_y), 0.0, 3.0)
+		wave2.life = wave2.max_life - 0.40
+		for i in 30:
+			run2.update_waves(Run.DT)
+		_check(npc.hp < hp0, "小怪判定不应缩小：站在只被完整轮廓擦到的侧向点仍应被剑气命中（hp %.1f→%.1f）" % [hp0, npc.hp])
+
+
+func _touches(poly: PackedVector2Array, at: Vector2, radius: float) -> bool:
+	return Run.new()._arc_polygon_touches_circle(poly, at, radius)
+
+
+func _poly_area(poly: PackedVector2Array) -> float:
+	var sum := 0.0
+	for i in poly.size():
+		var a := poly[i]
+		var b := poly[(i + 1) % poly.size()]
+		sum += a.x * b.y - b.x * a.y
+	return sum * 0.5
+
+
 func _test_pierce_and_save() -> void:
 	var run := _flat_run()
 	var p := run.player.pos
@@ -225,6 +291,7 @@ func _test_pierce_and_save() -> void:
 func _test() -> void:
 	_test_outline()
 	_test_qi_launch_octant()
+	_test_env_shrink_not_enemy()
 	_test_parallel_wall_not_hit()
 	_test_visible_front_hits_wall()
 	_test_dissipate_afterglow_timing()

@@ -418,10 +418,29 @@ func _tick_bursts(dt: float) -> void:
 
 
 ## 由 battlefield._draw 叫。对齐像素、提亮都和小怪一样；只是不跟着远近虚化：它是这一场的主角，要一直看得清
+## 画面上身子连镰臂有多宽（地图像素）：高物遮挡 / X 光剪影的判定半宽（和受击半径同一量级）
+func half_width(enemy) -> float:
+	# 用判定半径（葬刀蛛 spec.hurt_radius=66）估视觉半宽：身子 / 镰臂比碰撞圈略宽一点
+	return float(ReaperAi.spec_of(enemy).get("hurt_radius", 60.0)) * 1.25
+
+
 func draw_enemy(on: CanvasItem, enemy) -> void:
+	if not _shows.has(enemy):
+		return
 	var gain := float(field.cavern.look.enemy_boost) if field.cavern != null else 1.0
 	gain *= 1.0 + 0.5 * clampf(enemy.hurt / 0.22, 0.0, 1.0)
-	_stamp(on, enemy, _shows[enemy].canvas, Color(gain, gain, gain, _alpha(enemy)))
+	var a: float = _alpha(enemy)
+	# 站在身前高物后面：把透明度打包成「按高物层挖空」，被挡的那部分不再整块画在柱子上面（交给 X 光层）
+	if field.cavern != null and field.cavern.covers(enemy.pos, half_width(enemy)):
+		a = SpiderArt.pack_alpha(a, SpiderArt.COVERED)
+	_stamp(on, enemy, _shows[enemy].canvas, Color(gain, gain, gain, a))
+
+
+## 被身前高物挡住的剪影：X 光层用（白色贴图，着色器按高物层 alpha 只留被挡像素）
+func draw_xray(on: CanvasItem, enemy) -> void:
+	if not _shows.has(enemy):
+		return
+	_stamp(on, enemy, _shows[enemy].canvas, Color(1.0, 1.0, 1.0, _alpha(enemy)))
 
 
 ## 影子，在任何角色之前画
@@ -436,7 +455,12 @@ func _alpha(enemy) -> float:
 
 
 func _stamp(on: CanvasItem, enemy, view: SubViewport, tint: Color) -> void:
-	var pad := Vector2.ONE * SpiderArt.SOFT_PAD if tint.a > 1.5 else Vector2.ZERO
+	# 打包透明度：软半径 < 7.99 是景深虚化（取样要外扩 SOFT_PAD）；>= 7.99 只是高物遮挡挖空，不外扩
+	var pad := Vector2.ZERO
+	if tint.a > 1.5:
+		var code_r: float = (floor(tint.a * 0.5) - 1.0) / 8.0
+		if code_r < 7.99:
+			pad = Vector2.ONE * SpiderArt.SOFT_PAD
 	var size := Vector2(view.size) + pad * 2.0
 	on.draw_set_transform_matrix(field.spiders.grid_at(enemy.pos))
 	on.draw_texture_rect_region(view.get_texture(), Rect2(-_shows[enemy].anchor - pad, size), Rect2(-pad, size), tint)

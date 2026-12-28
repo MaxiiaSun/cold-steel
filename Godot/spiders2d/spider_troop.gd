@@ -259,6 +259,14 @@ func _warn(on: CanvasItem, at: Vector2, radius: float, progress: float, color: C
 
 
 ## 弹体的落点圈，画在角色下面
+## 被身前高物挡住的那部分身子：X 光层用（白色剪影，着色器按高物层 alpha 只留被挡像素）
+func draw_xray(on: CanvasItem, enemy) -> void:
+	var spec: Dictionary = DataRegistry.enemy(enemy.type)
+	var art := SpiderArt.of(spec.spider.skin)
+	var pose := pose_of(enemy)
+	art.stamp(on, grid_at(enemy.pos), enemy.facing, pose[0], pose[1], Color(1.0, 1.0, 1.0, _alpha(enemy, spec)), -1.0)
+
+
 func draw_marks(on: CanvasItem) -> void:
 	for shot in field.run.bullets:
 		var attack: Dictionary = field.run.shot_attack(shot)
