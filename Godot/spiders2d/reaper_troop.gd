@@ -452,9 +452,9 @@ func draw_enemy(on: CanvasItem, enemy) -> void:
 	var gain := float(field.cavern.look.enemy_boost) if field.cavern != null else 1.0
 	gain *= 1.0 + 0.5 * clampf(enemy.hurt / 0.22, 0.0, 1.0)
 	var a: float = _alpha(enemy)
-	# 站在身前高物后面：把透明度打包成「按高物层挖空」，被挡的那部分不再整块画在柱子上面（交给 X 光层）
+	# 站在身前高物后面：打包成「只挖空不虚化」（COVER_ONLY 避免着色器走 soften 裁掉贴图边缘 6px）
 	if field.cavern != null and field.cavern.covers(enemy.pos, half_width(enemy)):
-		a = SpiderArt.pack_alpha(a, SpiderArt.COVERED)
+		a = SpiderArt.pack_alpha(a, SpiderArt.COVER_ONLY)
 	var tint := Color(gain, gain, gain, a)
 	if enemy.ai != "colossus":
 		_stamp(on, enemy, _shows[enemy].canvas, tint)

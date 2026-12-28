@@ -1891,7 +1891,7 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 				Color("#d96970"), 2.0, true)
 		elif enemy.telegraph > 0.0:
 			draw_arc(pos, r + 7.0, 0.0, TAU, 22, Color("#fac086"), 2.0, true)
-	var pick := _spider_sheet_pick(enemy, hit_sheet, death_sheet, windup_sheet, attack_sheet, frames, fps, dir)
+	var pick := _spider_sheet_pick(enemy, sheet, hit_sheet, death_sheet, windup_sheet, attack_sheet, frames, fps, dir)
 	var tex: Texture2D = pick.tex
 	var frame: int = pick.frame
 	var tint := Color.WHITE.lerp(Data.enemy_color(enemy.type), tint_mix)
@@ -1902,9 +1902,9 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 	# 受击帧提亮一点，配合肉质受击反馈
 	if hit_flash > 0.0:
 		tint = tint.lerp(Color(1.45, 1.32, 1.18, fade), 0.35 * hit_flash)
-	# 站在高物身后时按高物层挖空（被挡的那部分交给 X 光层画白色半透明剪影）；死亡淡出的尸体同样挖空
+	# 站在高物身后时按高物层挖空（被挡的那部分交给 X 光层画白色半透明剪影）；死亡淡出的尸体同样挖空；COVER_ONLY 跳过 soften 避免裁掉贴图边缘 6px
 	if cavern != null and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
-		tint.a = SpiderArt.pack_alpha(tint.a, SpiderArt.COVERED)
+		tint.a = SpiderArt.pack_alpha(tint.a, SpiderArt.COVER_ONLY)
 	# 烘焙帧在格子里只占约 72%，显示框放大到 body_factor × side 才和旧贴图观感相当
 	var body := side * body_factor
 	var scale := body / float(cell)
@@ -1914,9 +1914,9 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 	draw_texture_rect_region(tex, dest, source, tint)
 
 ## 蜘蛛八向图集这一帧用哪张表、第几帧、哪一行朝向（普通绘制与 X 光剪影共用）
-func _spider_sheet_pick(enemy: Run.Enemy, hit_sheet: Texture2D, death_sheet: Texture2D,
+func _spider_sheet_pick(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D, death_sheet: Texture2D,
 		windup_sheet: Texture2D, attack_sheet: Texture2D, frames: int, fps: float, dir: int) -> Dictionary:
-	var tex: Texture2D = null
+	var tex: Texture2D = sheet
 	var frame := 0
 	var dead: bool = enemy.hp <= 0.0
 	if dead:
@@ -1969,7 +1969,7 @@ func _draw_broodmother_xray(on: CanvasItem, enemy: Run.Enemy) -> void:
 	var scale := body / float(BROOD_CELL)
 	var heading := enemy.facing if enemy.facing.length() > 0.1 else Vector2(0.0, 1.0)
 	var dir := posmod(roundi(heading.angle() / (TAU / 8.0)), 8)
-	var pick := _spider_sheet_pick(enemy, BROOD_HIT_SHEET, BROOD_DEATH_SHEET, BROOD_WINDUP_SHEET,
+	var pick := _spider_sheet_pick(enemy, BROOD_SHEET, BROOD_HIT_SHEET, BROOD_DEATH_SHEET, BROOD_WINDUP_SHEET,
 		BROOD_ATTACK_SHEET, BROOD_FRAMES, BROOD_FPS, dir)
 	var source := Rect2(Vector2(float(pick.frame) * BROOD_CELL, float(pick.dir) * BROOD_CELL), Vector2(BROOD_CELL, BROOD_CELL))
 	var dest := Rect2(enemy.pos - BROOD_ANCHOR * scale, Vector2(body, body))
@@ -1994,10 +1994,10 @@ func _draw_soldier(enemy: Run.Enemy) -> bool:
 	var fade := 1.0 if alive else clampf(enemy.death / 0.3, 0.0, 1.0)
 	draw_ellipse_shadow(pos, r, 0.55 * fade)
 	var flash := clampf(enemy.hurt / 0.22, 0.0, 1.0) * 0.7
-	# 站在高物身后时把透明度打包成「按高物层挖空」的编码（着色器里只留没被挡的像素），不再整只画在柱子上面
+	# 站在高物身后时把透明度打包成「按高物层挖空」的编码（着色器里只留没被挡的像素）；COVER_ONLY 跳过 soften 避免裁掉边缘 6px
 	var soldier_tint := Color(1.0 + flash, 1.0 + flash, 1.0 + flash, fade)
 	if cavern != null and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
-		soldier_tint.a = SpiderArt.pack_alpha(fade, SpiderArt.COVERED)
+		soldier_tint.a = SpiderArt.pack_alpha(fade, SpiderArt.COVER_ONLY)
 	if skeleton_squad == null or not skeleton_squad.draw_enemy(self, enemy, foot, soldier_tint):
 		return false
 	if alive and enemy.hp < enemy.max_hp:

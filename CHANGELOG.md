@@ -1,5 +1,12 @@
 # 开发记录
 
+## 2026-12-29 复查修复：母蛛待机/走路隐身 + 高物遮挡改用 COVER_ONLY 避免裁切 6px
+
+- **修复 BOSS 母蛛待机/走路隐身（`Godot/battlefield.gd`）**：远端 v2.01（`2b1530e`）抽出 `_spider_sheet_pick()` 时漏传基础图集 `sheet`（`tex` 初始化为 `null`），导致母蛛在待机和走路帧完全隐身并每帧报 `Required object "p_texture" is null`（`_draw_spider_sheet` 与 `_draw_broodmother_xray` 均受影响）。现补回 `sheet` 参数并默认 `var tex: Texture2D = sheet`。
+- **修复高物遮挡误走 `soften()` 裁切边缘（`Godot/battlefield.gd`、`Godot/spiders2d/reaper_troop.gd`）**：葬刀蛛、负岳蛛、母蛛、骷髅兵此前用 `SpiderArt.COVERED`（8.0），在 `entities.gdshader` 扣除 8.0 后得到 `r = 0.0 < 7.99`，仍会调用 `soften()` 并按 `SOFT_PAD`（6 px）裁掉贴图边缘。三处改用 `SpiderArt.COVER_ONLY`（16.0），只做遮挡挖空不走模糊（小蜘蛛有 `SOFT_PAD` 留边且需景深虚化，保持不变）。
+- **验证**：Godot 4.8 headless `data_system_test.gd`、`migration_smoke.gd` 全部通过；GPU 实机复查（RTX 4080 SUPER / Vulkan Forward+）母蛛（待机/走路 + 遮挡 X 光）、负岳蛛（整身遮挡、破土探头 `cut_of` 裁切、完全遁地无 X 光残影）、葬刀蛛（整身遮挡 + X 光）截图核查全部正常，零脚本/渲染报错。
+- **已知**：`tests/spider_reaper_view_test.gd` 本次后台运行超 90s 无输出被取消，未完成该脚本校验。
+
 ## 2026-12-29 合并 origin/master（v2.02）到 feature/spiders2d-and-audio
 
 - **合并冲突**：仅 `Godot/spiders2d/reaper_troop.gd` 与 `CHANGELOG.md` 有文本冲突。
