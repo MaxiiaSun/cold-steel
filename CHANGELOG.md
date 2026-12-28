@@ -1,5 +1,16 @@
 # 开发记录
 
+## 2026-12-28 再次合并 origin/master（PR #17 葬刀蛛震地特效/震飞倒地/横剪优先）+ 构建 v1.98（versionCode 99）
+
+- **来源**：MaxiiaSun 提交 `2a55b7b`「葬刀蛛接入24°俯角震地特效、震荡波震飞倒地屏震与横剪优先判定」与合并提交 `7364c3a`（PR #17）。
+- **合并**：v1.97（`4dfe709`）与 `origin/master` 合并为 `c6b4d60`；仅 `CHANGELOG.md` 有冲突（两边都在顶部追加记录），保留双方条目；`Godot/run.gd` 自动合并成功（本地 `QI_OUTLINE_RADII`/`afterglow` + 远端 `knock_player`/`knockdown`/`camera_shake` 均在）。带入 `combat_fx/ground_slam.png`、`heavy_landing.png`、`combat_fx.json`、`reaper_ai.gd`/`reaper_troop.gd`、`armed_motion.gd`、`Main.gd` 等。
+- **回归**：headless `--import` 干净；`attack_token_test`、`qi_collision_test`、`migration_smoke`、`data_system_test`、`spider_reaper_test`（162 项 0 失败）、`spider_combat_test` 全部通过。
+- **版本**：`export_presets.cfg` 升至 `version/code=99`、`version/name="1.98"`、Windows `file_version/product_version="1.98.0.0"`。
+- **构建 v1.98**：
+  - `apk/冷刃回廊.apk`：125,063,541 B，md5 `64a4780dae8fe8232dd6526f1985cb23`，versionCode 99 / versionName 1.98。
+  - `exe/冷刃回廊.exe`：200,937,896 B，md5 `a42d0398de46531ea73463048b83f9cf`。
+- 构建产物未入库；本轮改动已本地提交并推送 origin/master。
+
 ## 2026-12-28 合并 GitHub origin/master（PR #16 葬刀蛛分部位肉质/碰撞材质）+ 构建 v1.97（versionCode 98）
 
 - **来源**：MaxiiaSun 提交 `b5115ac`「葬刀蛛分部位肉质与碰撞材质绑定，血肉禁火花，甲壳改红血」与合并提交 `7eb17ff`（PR #16）。
