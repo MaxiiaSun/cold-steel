@@ -2127,7 +2127,7 @@ func facing_angle() -> float:
 	if swing.active:
 		return qi_octant_angle(swing.angle)
 	if player.dash_time > 0.0 and player.dash_dir.length() > 0.1:
-		return qi_octant_angle(player.dash_dir.angle())
+		return qi_octant_angle(_screen_angle(player.pos, player.pos + player.dash_dir))
 	if player.move_dir.length() > 0.1:
 		return qi_octant_angle(player.move_dir.angle())
 	return qi_octant_angle(player.aim)
@@ -2661,7 +2661,8 @@ func _on_dash_end() -> void:
 	if player.branch == BRANCH_DRAGON:
 		# 龙族：闪避收尾甩剑气要靠局外「御风」解锁；用来取消出招/蓄力的闪避不再自动甩剑气，保证取消后能正常移动
 		if meta.level_of("D3") > 0 and not canceled_attack:
-			player.aim = player.dash_dir.angle()
+			# dash_dir 是世界位移向量，写回屏幕系瞄准角前先反投影（_qi_launch 会再吸附 45° 档并 fan 换算）
+			player.aim = _screen_angle(player.pos, player.pos + player.dash_dir)
 			start_swing(Data.move_index("wave"))
 			swing.charged = true
 	elif player.branch == BRANCH_DEMON:
@@ -2764,7 +2765,8 @@ func _start_dash(movement: Vector2) -> void:
 	player.dash_cancel = _cancel_attack_for_dodge()
 	var direction := movement
 	if direction.length() < 0.25:
-		direction = Vector2.from_angle(player.aim)
+		# player.aim 是屏幕系罗盘角，dash_dir 要的是世界位移方向：无方向输入时经扇角补偿换算，别把屏幕角直接当世界角
+		direction = Vector2.from_angle(_fan_angle(player.pos, player.aim))
 	player.dash_dir = direction.normalized()
 	player.move_dir = player.dash_dir
 	player.dash_origin = player.pos
