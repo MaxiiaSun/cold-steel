@@ -32,6 +32,7 @@ class Impact:
 	var direction: Vector2
 	var material_id: String
 	var armored: bool
+	var spark: bool
 	var spark_scale: float
 	var spark_color: Color
 	var spark_core_color: Color
@@ -46,6 +47,7 @@ class Impact:
 		direction = heading
 		material_id = str(mat.get("id", "flesh"))
 		armored = bool(mat.get("armored", false))
+		spark = bool(mat.get("spark", true))
 		spark_scale = float(mat.get("spark_scale", 1.20 if armored else 0.90))
 		spark_color = mat.get("spark_color", Color("#f5a52a"))
 		spark_core_color = mat.get("spark_core_color", Color("#fff4bd"))
@@ -133,7 +135,8 @@ func on_material_hit(target: RefCounted, position: Vector2, direction: Vector2,
 		else:
 			hold = armored_stop_duration if armored else stop_duration
 	var has_blood := bool(mat.get("blood", false))
-	if hold > 0.0 or spark_duration > 0.0 or (has_blood and blood_duration > 0.0):
+	var has_spark := bool(mat.get("spark", true))
+	if hold > 0.0 or (has_spark and spark_duration > 0.0) or (has_blood and blood_duration > 0.0):
 		_impacts[target] = Impact.new(position, axis, mat)
 	if hold > 0.0:
 		_stop_remaining = maxf(_stop_remaining, hold)
@@ -175,7 +178,9 @@ func advance(dt: float) -> float:
 		var impact: Impact = _impacts[target]
 		# Sparks still move through the hold, then carry through the follow-through.
 		impact.age += dt - frozen_dt * 0.45
-		var duration := maxf(spark_duration, blood_duration) if impact.blood else spark_duration
+		var spark_life := spark_duration if impact.spark else 0.0
+		var blood_life := blood_duration if impact.blood else 0.0
+		var duration := maxf(spark_life, blood_life)
 		if impact.age >= duration and _stop_remaining <= 0.0:
 			_impacts.erase(target)
 	return simulation_dt
@@ -190,7 +195,7 @@ func draw_impacts(canvas: Node2D) -> void:
 	for i in range(pending.size() - 1, -1, -1):
 		var impact: Impact = pending[i]
 		var has_blood := impact.blood and blood_reach > 0.0 and impact.age < blood_duration
-		var has_spark := spark_size > 0.0 and impact.age < spark_duration
+		var has_spark := impact.spark and impact.spark_scale > 0.0 and spark_size > 0.0 and impact.age < spark_duration
 		if not has_blood and not has_spark:
 			continue
 		if canvas.has_method("plant"):
