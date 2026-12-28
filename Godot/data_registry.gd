@@ -744,6 +744,23 @@ static func _make_reaper(id: String, raw: Dictionary) -> Dictionary:
 	out.hot = Color(str(out.hot))
 	out.attacks = []
 	out.hitzones = []
+	var wave: Dictionary = raw.get("slam_wave", {})
+	if not wave.is_empty():
+		var slam := {
+			"radius": float(wave.get("radius", 0.0)),
+			"damage": float(wave.get("damage", 0.0)),
+			"knock_speed": float(wave.get("knock_speed", 0.0)),
+			"knock_drag": float(wave.get("knock_drag", 6.5)),
+			"lock": float(wave.get("lock", 0.0)),
+			"knockdown": float(wave.get("knockdown", 0.0)),
+			"shake_scale": float(wave.get("shake_scale", 0.0)),
+			"shake_duration": float(wave.get("shake_duration", 0.0)),
+		}
+		if slam.radius <= 0.0 or slam.damage < 0.0 or slam.knock_speed < 0.0 or slam.knock_drag <= 0.0 or slam.lock < 0.0 or slam.knockdown < 0.0 or slam.shake_scale < 0.0 or slam.shake_duration < 0.0:
+			_errors.append("Enemy '%s' reaper slam_wave has invalid parameters" % id)
+		out["slam_wave"] = slam
+	else:
+		out["slam_wave"] = {}
 	if out.scale <= 0.0 or out.depth <= 0.0:
 		_errors.append("Enemy '%s' reaper needs a positive scale and depth" % id)
 	if out.ailment != "" and not _ailments.has(out.ailment):

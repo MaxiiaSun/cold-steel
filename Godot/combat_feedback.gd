@@ -67,8 +67,10 @@ var _impacts: Dictionary[RefCounted, Impact] = {}
 var _stop_remaining := 0.0
 var _recovery_remaining := 0.0
 var _shake_remaining := 0.0
+var _shake_total := 0.100
 var _shake_axis := Vector2.RIGHT
 var _shake_scale := 1.0
+var _shake_oscillate := false
 var _sound_remaining := 0.0
 var _flesh_player := AudioStreamPlayer.new()
 var _metal_player := AudioStreamPlayer.new()
@@ -143,6 +145,8 @@ func on_material_hit(target: RefCounted, position: Vector2, direction: Vector2,
 		_recovery_remaining = recovery_duration
 	if _shake_remaining <= 0.0:
 		_shake_remaining = shake_duration
+		_shake_total = shake_duration
+		_shake_oscillate = false
 		_shake_axis = axis
 		_shake_scale = float(mat.get("shake_scale", 1.0))
 	if _sound_remaining <= 0.0:
@@ -239,11 +243,31 @@ func _draw_streak(canvas: Node2D, tail: Vector2, tip: Vector2, width: float, tin
 	var edge := tail.direction_to(tip).orthogonal() * width * 0.5
 	canvas.draw_colored_polygon(PackedVector2Array([tail - edge, tip, tail + edge]), tint)
 
+## 重击/Boss 砸地用的独立振荡屏震（不改动常规受击的单向短震）
+func trigger_shake(direction: Vector2, scale := 1.0, duration := -1.0) -> void:
+	var use_duration := shake_duration if duration <= 0.0 else duration
+	if use_duration <= 0.0 or scale <= 0.0:
+		return
+	var dir := direction.normalized() if not direction.is_zero_approx() else Vector2.DOWN
+	if _shake_remaining > 0.0:
+		_shake_scale = maxf(_shake_scale, scale)
+		_shake_remaining = maxf(_shake_remaining, use_duration)
+		_shake_total = maxf(_shake_total, use_duration)
+	else:
+		_shake_scale = scale
+		_shake_remaining = use_duration
+		_shake_total = use_duration
+	_shake_axis = dir
+	_shake_oscillate = true
+
+
 func shake_offset() -> Vector2:
-	if _shake_remaining <= 0.0 or shake_duration <= 0.0:
+	if _shake_remaining <= 0.0 or _shake_total <= 0.0:
 		return Vector2.ZERO
-	var elapsed := 1.0 - _shake_remaining / shake_duration
-	var displacement := shake_distance * _shake_scale * (1.0 - smoothstep(0.08, 1.0, elapsed))
+	var elapsed := 1.0 - _shake_remaining / _shake_total
+	var decay := 1.0 - smoothstep(0.08, 1.0, elapsed)
+	var wave := cos(elapsed * PI * 7.0) if _shake_oscillate else 1.0
+	var displacement := shake_distance * _shake_scale * decay * wave
 	# Whole viewport pixels avoid resampling the pixel art as the world settles.
 	return (_shake_axis * displacement).round()
 
@@ -252,7 +276,9 @@ func clear() -> void:
 	_stop_remaining = 0.0
 	_recovery_remaining = 0.0
 	_shake_remaining = 0.0
+	_shake_total = shake_duration
 	_shake_scale = 1.0
+	_shake_oscillate = false
 	_sound_remaining = 0.0
 	for voice: AudioStreamPlayer in _sound_players.values():
 		voice.stop()

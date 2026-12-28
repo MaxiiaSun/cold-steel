@@ -206,14 +206,15 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 	var clip := IDLE
 	var playback := 0.0
 	var defeated: bool = run != null and run.player.hp <= 0.0
+	var knocked: bool = run != null and run.player.knockdown > 0.0 and not defeated
 	# 隐身烟雾：下砸动作优先于受击/闪避/普攻/蓄力，整段动作期间保持主角当前朝向（罐子朝瞄准方向砸出）
-	var smoking: bool = run != null and run.player.smoke_time >= 0.0 and not defeated and _smoke_ok
-	var attacking: bool = run != null and run.swing.active and not defeated and not smoking
+	var smoking: bool = run != null and run.player.smoke_time >= 0.0 and not defeated and not knocked and _smoke_ok
+	var attacking: bool = run != null and run.swing.active and not defeated and not knocked and not smoking
 	# 攻击动作期间受击不播 Hurt（主角改由 battlefield 闪烁提示），攻击姿态优先于受击姿态
-	var hurt: bool = run != null and run.player.hurt > 0.0 and not defeated and not attacking and not smoking
-	var dodging: bool = run != null and run.player.dash_time > 0.0 and not attacking and not defeated and not smoking
-	var charging: bool = run != null and run.player.charging and not defeated and not hurt and not dodging and not smoking
-	var reacting: bool = defeated or dodging or hurt
+	var hurt: bool = run != null and run.player.hurt > 0.0 and not defeated and not knocked and not attacking and not smoking
+	var dodging: bool = run != null and run.player.dash_time > 0.0 and not attacking and not defeated and not knocked and not smoking
+	var charging: bool = run != null and run.player.charging and not defeated and not knocked and not hurt and not dodging and not smoking
+	var reacting: bool = defeated or knocked or dodging or hurt
 	if smoking:
 		_turn_length = 0.0
 		_idle_time = 0.0
@@ -226,6 +227,17 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		if defeated:
 			clip = DEFEAT
 			playback = clampf(run.player.death_time / DEFEAT_DURATION, 0.0, 1.0)
+		elif knocked:
+			# 复用 Defeat 剪辑：快速后仰倒地 → 短暂躺平 → 倒播起身
+			clip = DEFEAT
+			_heading = (-run.player.knock_dir).angle()
+			var u := clampf(1.0 - run.player.knockdown / maxf(run.player.knockdown_max, 0.01), 0.0, 1.0)
+			if u < 0.45:
+				playback = ease(u / 0.45, 0.55)
+			elif u < 0.72:
+				playback = 1.0
+			else:
+				playback = 1.0 - (u - 0.72) / 0.28
 		elif dodging:
 			clip = DODGE
 			_heading = run.player.dash_dir.angle()
@@ -300,7 +312,7 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 
 	var clip_changed := clip != _clip
 	if clip_changed:
-		if _clip != &"" and not hurt and not defeated:
+		if _clip != &"" and not hurt and not defeated and not knocked:
 			_blend_from.clear()
 			for index in _skeleton.get_bone_count():
 				_blend_from.append(_skeleton.get_bone_pose(index))
