@@ -420,15 +420,15 @@ func _physics_process(dt: float) -> void:
 			charge_held = true
 		tap = touch.tap_pos
 		var aim_dir: Vector2 = touch.aim_vec
-		if aim_dir == Vector2.ZERO:
-			aim_dir = touch.charge_aim_vec
-		if aim_dir == Vector2.ZERO and run.player.charging:
-			# 蓄力时摇杆往哪推，剑气就朝哪放
-			aim_dir = touch.move_vec
-		if run.player.charging:
-			# 蓄力时方向只听玩家的，别被最近敌人拽走
-			aim_point = run.player.pos + Vector2.from_angle(run.player.aim) * 240.0 \
-				if aim_dir == Vector2.ZERO else _resolve_aim(aim_dir)
+		if touch.charge_held and not run.player.charging:
+			# 手机端蓄力瞄准改了：不再靠长按拖拽「蓄」按钮选方向，起手这一帧直接按角色当前面前方向（move_dir）定方向
+			var face: Vector2 = run.player.move_dir
+			if face.length() < 0.01:
+				face = Vector2.from_angle(run.player.aim)
+			aim_point = run.player.pos + face.normalized() * 240.0
+		elif run.player.charging:
+			# 蓄力期间方向已锁定（起手时定的面前方向），不被瞄准摇杆/最近敌人带偏
+			aim_point = run.player.pos + Vector2.from_angle(run.player.aim) * 240.0
 		else:
 			aim_point = _resolve_aim(aim_dir)
 		if tap.x >= 0.0:

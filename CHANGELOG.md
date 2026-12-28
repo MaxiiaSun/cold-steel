@@ -1,5 +1,16 @@
 # 开发记录
 
+## 2026-12-28 攻击令牌攻击后休眠 1.5 秒再发放 + 手机端蓄力改按角色面前方向起手 + 构建 v1.99（versionCode 100）
+
+- **攻击令牌休眠（`Godot/run.gd`）**：怪物一次攻击结束后令牌不再立刻归还，而是进入 `ATTACK_TOKEN_REST_TIME=1.5s` 休眠（池级 `attack_token_rests`：`{kind, t, owner}`）；休眠期间 `attack_tokens_in_use` 仍计入占用，别的怪拿不到、原持有者也不能立刻再拿，t 归零才回到令牌池。到期那一帧原持有者先让位 `ATTACK_TOKEN_YIELD_TIME=0.06s`（避免数组靠前的怪每次抢先拿回导致后面的怪永远轮不到）；敌人死亡仍立即 `_free_attack_token` 不占池；换房/新局 `_reset_attack_token_rules` 清空休眠表。瞬发型（接触/施法/齐射，`token_hold`）同样在 hold 结束 → `release_attack_token` 时进入 1.5s 休眠；远程令牌的术士/吐丝蛛不受影响地单独用另一类令牌。
+- **手机端蓄力方向（`Godot/Main.gd`、`Godot/touch_controls.gd`）**：蓄力不再用长按拖拽「蓄」按钮瞄准（删掉 `touch_controls.charge_aim_vec` 的拖动与方向指示线）；触屏上按住蓄力起手那一帧直接取角色当前面前方向 `player.move_dir`（空则退回当前朝向）作为剑气方向并锁定，蓄力期间推摇杆/推右摇杆都不再改方向。PC 端鼠标右键蓄力瞄准保持原样（`run.gd` 未改）。
+- **测试**：`tests/attack_token_test.gd` 新增 `_test_rest_delay`（1.4s 仍占用、1.5s 后归还、原持有者让位、无人要时可拿回）并把三怪轮转窗口由 7s 放宽到 15s；headless 回归：`attack_token_test`、`qi_collision_test`、`migration_smoke`、`data_system_test`、`spider_reaper_test`（162 项）、`spider_combat_test`、`treasure_smoke_test`、`jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test`、`cavern_layout_test` 全部通过。
+- **版本**：`export_presets.cfg` 升至 `version/code=100`、`version/name="1.99"`、Windows `file_version/product_version="1.99.0.0"`。
+- **构建 v1.99**：
+  - `apk/冷刃回廊.apk`：125,063,541 B，md5 `3533e03ea7ee4efedb95632cd0756c26`，versionCode 100 / versionName 1.99。
+  - `exe/冷刃回廊.exe`：200,937,896 B，md5 `7efd96cb63dfa73602e4977fdf76c4e5`。
+- 构建产物未入库；本轮改动已本地提交，未 push。
+
 ## 2026-12-28 再次合并 origin/master（PR #17 葬刀蛛震地特效/震飞倒地/横剪优先）+ 构建 v1.98（versionCode 99）
 
 - **来源**：MaxiiaSun 提交 `2a55b7b`「葬刀蛛接入24°俯角震地特效、震荡波震飞倒地屏震与横剪优先判定」与合并提交 `7364c3a`（PR #17）。

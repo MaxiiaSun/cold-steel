@@ -89,6 +89,8 @@ const ATTACK_TOKEN_RANGED := "ranged"
 const ATTACK_TOKEN_START_MELEE := 2
 const ATTACK_TOKEN_START_RANGED := 1
 const ATTACK_TOKEN_ROOM_STEP := 5
+const ATTACK_TOKEN_REST_TIME := 1.5   ## 攻击结束后令牌休眠秒数：期间仍算占用（不再立刻发放），且刚出手的怪也不能马上再拿
+const ATTACK_TOKEN_YIELD_TIME := 0.06 ## 休眠刚结束的一小会儿先让位给别的等待者，避免排序靠前的怪每次都抢先拿回令牌
 
 class Player:
 	var pos := Dungeon.START
@@ -451,6 +453,7 @@ class Enemy:
 	var attack_time := 0.0
 	var attack_token_kind := ""      ## 正在占用的攻击令牌类型（melee/ranged）；空表示未持有
 	var token_hold := 0.0            ## 瞬发型攻击（接触/施法/齐射）占用令牌的剩余秒数
+	var token_yield := 0.0           ## 休眠刚结束的短暂让位（先让别人拿，没人要自己再拿）
 	var pounce_time := 2.6
 	var slam_time := 0.0
 	var pounce_stuck := false
@@ -862,6 +865,8 @@ var banner_time := 0.0
 var room_revision := 0
 var attack_tokens_melee := ATTACK_TOKEN_START_MELEE
 var attack_tokens_ranged := ATTACK_TOKEN_START_RANGED
+## 攻击结束后正在休眠的令牌：{kind, t, owner}；休眠期间仍算占用（不再立刻发放），t 归零才回令牌池
+var attack_token_rests: Array = []
 var rooms_passed := 0
 var movement_delta := Vector2.ZERO
 var meta := Meta.new()
@@ -3363,6 +3368,9 @@ func attack_token_limit(kind: String) -> int:
 
 func attack_tokens_in_use(kind: String) -> int:
 	var used := 0
+	for rest in attack_token_rests:                 # 休眠中的令牌仍算占用：不会立刻重新发给别的怪
+		if str(rest.kind) == kind:
+			used += 1
 	for enemy in enemies:
 		if enemy.hp > 0.0 and enemy.attack_token_kind == kind:
 			used += 1
@@ -3375,6 +3383,8 @@ func attack_token_available(kind: String) -> bool:
 func try_acquire_attack_token(enemy: Enemy, kind: String) -> bool:
 	if kind != ATTACK_TOKEN_MELEE and kind != ATTACK_TOKEN_RANGED:
 		return false
+	if enemy.token_yield > 0.0:                # 休眠刚结束的让位期：先让别人拿
+		return false
 	if enemy.attack_token_kind == kind:
 		return true
 	if enemy.attack_token_kind != "" or not attack_token_available(kind):
@@ -3383,9 +3393,21 @@ func try_acquire_attack_token(enemy: Enemy, kind: String) -> bool:
 	enemy.token_hold = 0.0
 	return true
 
-func release_attack_token(enemy: Enemy) -> void:
+## 立即清掉令牌占用（敌人死亡等不再参与令牌轮转的情况）
+func _free_attack_token(enemy: Enemy) -> void:
 	enemy.attack_token_kind = ""
 	enemy.token_hold = 0.0
+	enemy.token_yield = 0.0
+
+## 攻击结束：令牌不立刻归还，而是进入 ATTACK_TOKEN_REST_TIME（1.5s）休眠；
+## 休眠期间仍计入占用（不会马上重新发放给别的怪），到期才回到令牌池
+func release_attack_token(enemy: Enemy) -> void:
+	if enemy.attack_token_kind == "":
+		return
+	attack_token_rests.append({"kind": enemy.attack_token_kind, "t": ATTACK_TOKEN_REST_TIME, "owner": enemy})
+	enemy.attack_token_kind = ""
+	enemy.token_hold = 0.0
+	enemy.token_yield = 0.0
 
 ## 招式分类：蜘蛛按当前招有没有 shot 区分吐丝（远程）和咬/扑/砸/喷火（近战）
 func attack_kind_for(enemy: Enemy, attack_index := -1) -> String:
@@ -3405,6 +3427,7 @@ func _reset_attack_token_rules() -> void:
 	attack_tokens_melee = ATTACK_TOKEN_START_MELEE
 	attack_tokens_ranged = ATTACK_TOKEN_START_RANGED
 	rooms_passed = 0
+	attack_token_rests.clear()
 
 ## 首次踏入一间房记一次；每满 5 间总令牌 +1，随机分给近战或远程
 func _count_passed_room() -> void:
@@ -3498,6 +3521,15 @@ func update_enemies(dt: float) -> void:
 	var wake_distance := float(_cavern().get("wake_distance", INF))
 	if player.held and not enemies.any(ReaperAi.holding):
 		player.held = false
+	# 令牌休眠计时（池级，与具体敌人无关）；到期后原持有者短暂让位，先给别的等待者拿
+	for i in range(attack_token_rests.size() - 1, -1, -1):
+		var rest: Dictionary = attack_token_rests[i]
+		rest.t = float(rest.t) - dt
+		if float(rest.t) <= 0.0:
+			var owner = rest.get("owner")
+			if owner != null and is_instance_valid(owner):
+				owner.token_yield = ATTACK_TOKEN_YIELD_TIME
+			attack_token_rests.remove_at(i)
 	for enemy in enemies:
 		enemy.hurt = maxf(0.0, enemy.hurt - dt)
 		enemy.block_flash = maxf(0.0, enemy.block_flash - dt)
@@ -3508,12 +3540,14 @@ func update_enemies(dt: float) -> void:
 				enemy.guard_broken = false
 		enemy.attack_time = maxf(0.0, enemy.attack_time - dt)
 		enemy.slam_time = maxf(0.0, enemy.slam_time - dt)
+		if enemy.token_yield > 0.0:
+			enemy.token_yield -= dt
 		if enemy.token_hold > 0.0:
 			enemy.token_hold -= dt
 			if enemy.token_hold <= 0.0:
 				release_attack_token(enemy)
 		if enemy.hp <= 0.0:
-			release_attack_token(enemy)
+			_free_attack_token(enemy)
 			var def := Data.enemy(enemy.type)
 			if def.has("split_spawn_index") and not enemy.split:
 				enemy.split = true
