@@ -1,5 +1,15 @@
 # 开发记录
 
+## 2026-12-28 剑气八向偏移修正（屏幕系罗盘角统一 + 逐向贴图轮廓碰撞）+ 手机端普攻改按主角面前方向 + 构建 v2.00（versionCode 101）
+
+- **剑气流向/偏移根因（`Godot/Main.gd`、`Godot/run.gd`、`Godot/battlefield.gd`）**：此前瞄准角混用了两套坐标系——鼠标 `to_map(mouse)` 给的是「世界方向」，而朝向贴图、剑气 8 向图集和 `fan_world_dir` 扇角补偿都是按「屏幕方向」定义的，HD-2D 24° 俯角下两者最多差二十多度，屏幕正下打出去会斜一截，且八向选图会选到相邻档位（如正下被算成 115°→选 SW 贴图，月牙和轨迹不共轴）。
+  - 统一约定：`player.aim` / `swing.angle` / 鼠标瞄准 / 触屏方向一律为「屏幕系罗盘角」（0°=右，顺时针）；只在进入世界几何（剑气飞行、近战扇弧、追击、烟雾下砸）时经 `_fan_angle` → `battlefield.fan_world_dir` 换算成世界方向；新增逆变换 `battlefield.screen_angle_to` / `run._screen_angle` 供魔族追击锁定用。
+  - 出波 `run._qi_launch(origin, aim_screen)`：先把屏幕瞄准角吸到最近 45° 档（`qi_octant`），再扇角补偿成世界发射方向，返回 `{di, angle, wdir}`；`Shot.qi_di` 随剑气存档（旧存档 -1 时按速度角回退），`battlefield._qi_wave_state` / `_draw_qi_fx` 改用 `wave.qi_di` 选图，不再拿世界速度角去凑档位。
+- **剑气碰撞轮廓逐向实测（`Godot/run.gd`、`Godot/tools/qi_outline_table.py`、`Godot/tests/qi_collision_test.gd`）**：`QI_OUTLINE_RADII`（仅 E 向、旋转 45° 复用）换成 `QI_OUTLINE_DIRS`（8 向 × 8 帧，每帧 36 个 10° 档，由各向 `base_<DIR>.bin` 实测生成）；`_wave_polygon` 把贴图格/屏幕坐标里的轮廓经 `to_screen` → `to_map` 反投影回地面世界坐标，墙/硬摆件/敌人/虫卵共用同一份轮廓，消散碎光也按逐向轮廓起飞。
+- **手机端普攻改按主角面朝方向（`Godot/Main.gd`、`Godot/touch_controls.gd`、`Godot/run.gd`）**：触屏「斩」键只负责出招，删掉 `touch_controls.aim_vec` 的拖动瞄准与方向指示线、删掉 `Main._resolve_aim` 的「拖动定向 / 轻触自动瞄最近敌人」逻辑；普攻与蓄力起手统一取 `run.facing_angle()`（蓄力看 aim、出招看招式朝向、闪避看冲刺方向，否则看最后移动方向，并吸到 8 向档位，与朝向贴图一致）。PC 端 WASD/方向键出招同样吸 8 向；鼠标左/右键仍按鼠标屏幕方向瞄准。
+- **测试**：`tests/qi_collision_test.gd` 改为逐向轮廓断言（E 前缘/翼宽、S/N 透视压缩形状差异、`_qi_launch` 22°/23° 吸附档位、`qi_di` 存档往返）；headless 回归：`qi_collision_test`、`attack_token_test`、`migration_smoke`、`data_system_test`、`spider_reaper_test`（162 项）、`spider_combat_test`、`treasure_smoke_test`、`jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test`、`cavern_layout_test` 全部通过。
+- **版本**：`export_presets.cfg` 升至 `version/code=101`、`version/name="2.00"`、Windows `file_version/product_version="2.00.0.0"`。
+
 ## 2026-12-28 攻击令牌攻击后休眠 1.5 秒再发放 + 手机端蓄力改按角色面前方向起手 + 构建 v1.99（versionCode 100）
 
 - **攻击令牌休眠（`Godot/run.gd`）**：怪物一次攻击结束后令牌不再立刻归还，而是进入 `ATTACK_TOKEN_REST_TIME=1.5s` 休眠（池级 `attack_token_rests`：`{kind, t, owner}`）；休眠期间 `attack_tokens_in_use` 仍计入占用，别的怪拿不到、原持有者也不能立刻再拿，t 归零才回到令牌池。到期那一帧原持有者先让位 `ATTACK_TOKEN_YIELD_TIME=0.06s`（避免数组靠前的怪每次抢先拿回导致后面的怪永远轮不到）；敌人死亡仍立即 `_free_attack_token` 不占池；换房/新局 `_reset_attack_token_rules` 清空休眠表。瞬发型（接触/施法/齐射，`token_hold`）同样在 hold 结束 → `release_attack_token` 时进入 1.5s 休眠；远程令牌的术士/吐丝蛛不受影响地单独用另一类令牌。

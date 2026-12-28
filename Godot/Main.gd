@@ -348,7 +348,12 @@ func _physics_process(dt: float) -> void:
 	var charge_held := Input.is_action_pressed(&"charge") \
 		or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 	var mouse_pos := get_local_mouse_position()
-	var aim_point := battlefield.to_map(mouse_pos)
+	# 瞄准角统一成「屏幕系罗盘角」（与朝向贴图/剑气八向一致）：鼠标取「主角屏幕位置 → 光标」的方向。
+	# 以前这里用 to_map(mouse) 得到世界方向（HD-2D 下与屏幕方向差最多二十多度），后面再按屏幕角做剑气扇角补偿
+	# 就叠加成两倍偏差——屏幕正下打出去会斜一截。现在传进来的 aim_point 全是「主角位置 + 屏幕方向×240」。
+	var mouse_screen := battlefield.to_screen(run.player.pos)
+	var aim_angle := (mouse_pos - mouse_screen).angle()
+	var aim_point := run.player.pos + Vector2.from_angle(aim_angle) * 240.0
 	# 键盘攻击 / 蓄力（J、空格、K）不再跟鼠标瞄准，而是朝主角面前的方向出刀；
 	# 鼠标左键 / 右键攻击仍保持鼠标瞄准。触屏路径在下面会覆盖 aim_point。
 	if run.mode == Run.Mode.PLAY and _keyboard_attack_pressed():
@@ -419,18 +424,15 @@ func _physics_process(dt: float) -> void:
 		if touch.charge_held:
 			charge_held = true
 		tap = touch.tap_pos
-		var aim_dir: Vector2 = touch.aim_vec
 		if touch.charge_held and not run.player.charging:
-			# 手机端蓄力瞄准改了：不再靠长按拖拽「蓄」按钮选方向，起手这一帧直接按角色当前面前方向（move_dir）定方向
-			var face: Vector2 = run.player.move_dir
-			if face.length() < 0.01:
-				face = Vector2.from_angle(run.player.aim)
-			aim_point = run.player.pos + face.normalized() * 240.0
+			# 手机端蓄力：不拖拽瞄准，起手这一帧按主角当前面朝方向（8 向朝向）定方向
+			aim_point = run.player.pos + Vector2.from_angle(run.facing_angle()) * 240.0
 		elif run.player.charging:
-			# 蓄力期间方向已锁定（起手时定的面前方向），不被瞄准摇杆/最近敌人带偏
+			# 蓄力期间方向已锁定（起手时定的面朝方向）
 			aim_point = run.player.pos + Vector2.from_angle(run.player.aim) * 240.0
 		else:
-			aim_point = _resolve_aim(aim_dir)
+			# 手机端普攻：不再用攻击键/摇杆瞄准，也不再自动瞄最近敌人，一律按主角当前面朝的方向出招
+			aim_point = run.player.pos + Vector2.from_angle(run.facing_angle()) * 240.0
 		if tap.x >= 0.0:
 			if run.mode == Run.Mode.PAUSE:
 				if not PAUSE_PANEL.has_point(tap) and pause_confirm_action == "":
@@ -892,33 +894,11 @@ func _keyboard_attack_pressed() -> bool:
 		or Input.is_physical_key_pressed(KEY_K)
 
 func _keyboard_facing_dir(movement: Vector2) -> Vector2:
-	# 面前的方向：正在按移动键时取输入方向（可边走边转刀），否则沿用角色最后一次面向
+	# 面前的方向：正在按移动键时取输入方向（可边走边转刀），否则沿用角色最后一次面向；
+	# 吸到 8 向档位，和画面上的朝向贴图一致
 	if movement.length() > 0.2:
-		return movement.normalized()
-	var player: Run.Player = run.player
-	if player.dash_time > 0.0 and player.dash_dir.length() > 0.1:
-		return player.dash_dir.normalized()
-	if player.move_dir.length() > 0.1:
-		return player.move_dir.normalized()
-	return Vector2.RIGHT
-
-func _resolve_aim(dir: Vector2) -> Vector2:
-	if dir.length() > 0.05:
-		return run.player.pos + dir.normalized() * 240.0
-	var best := INF
-	var target := Vector2.ZERO
-	var found := false
-	for e in run.enemies:
-		if e.hp <= 0.0:
-			continue
-		var dist: float = run.player.pos.distance_squared_to(e.pos)
-		if dist < best:
-			best = dist
-			target = e.pos
-			found = true
-	if found:
-		return target
-	return run.player.pos + Vector2.from_angle(run.player.aim) * 240.0
+		return Vector2.from_angle(Run.qi_octant_angle(movement.angle()))
+	return Vector2.from_angle(run.facing_angle())
 
 func _process(dt: float) -> void:
 	if loading:

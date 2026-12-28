@@ -62,22 +62,58 @@ func _fly_until_dissipate(run: Run, wave: Run.Shot, max_ticks := 120) -> Diction
 
 
 func _test_outline() -> void:
-	# 轮廓要贴合贴图：前缘 ≤1.3R、横向 ≤0.65R；旧版扇环在 ±70°、1.2R 的"侧翼"点必须在轮廓外
-	var poly := Run.qi_outline(3)
+	# v2.00：8 向分表（每向每帧 36 档），轮廓坐标 = 贴图格/屏幕坐标（x 右 y 下）
+	# E 向第 4 帧：前缘 ≤1.32R、横向半宽 ≤0.65R；旧版扇环在 ±70°、1.2R 的"侧翼"点必须在轮廓外
+	var poly := Run.qi_outline(0, 3)
 	var max_x := 0.0
 	var max_y := 0.0
 	for p in poly:
 		max_x = maxf(max_x, p.x)
 		max_y = maxf(max_y, absf(p.y))
-	_check(max_x > 1.2 and max_x <= 1.32, "第 4 帧月牙前缘应在 1.2R~1.32R，实际 %.2fR" % max_x)
-	_check(max_y <= 0.65, "第 4 帧月牙横向半宽应 ≤0.65R，实际 %.2fR" % max_y)
+	_check(max_x > 1.2 and max_x <= 1.32, "E 第 4 帧月牙前缘应在 1.2R~1.32R，实际 %.2fR" % max_x)
+	_check(max_y <= 0.65, "E 第 4 帧月牙横向半宽应 ≤0.65R，实际 %.2fR" % max_y)
 	for deg in [60.0, 70.0, 80.0]:
 		var old_wing := Vector2.from_angle(deg_to_rad(deg)) * 1.2
 		_check(not Geometry2D.is_point_in_polygon(old_wing, poly),
 			"旧扇环 %.0f°×1.2R 的空白侧翼点不应落在新月牙轮廓里" % deg)
-	for f in 8:
-		var pts := Run.qi_outline(f)
-		_check(pts.size() >= 4, "第 %d 帧轮廓点数不足" % f)
+	for di in 8:
+		for f in 8:
+			var pts := Run.qi_outline(di, f)
+			_check(pts.size() == 36, "方向 %d 第 %d 帧轮廓点数应为 36，实际 %d" % [di, f, pts.size()])
+	# 逐向形状差异：S/N 在 24° 俯角下被压扁拉宽（横向 ±1.2R 级、纵深只到 ~0.6R），
+	# 不能拿 E 的窄翼轮廓旋转 90° 充当（E 横向仅 ±0.65R）
+	var s_poly := Run.qi_outline(2, 3)
+	var n_poly := Run.qi_outline(6, 3)
+	var s_w := 0.0
+	var s_max_y := 0.0
+	for p in s_poly:
+		s_w = maxf(s_w, absf(p.x))
+		s_max_y = maxf(s_max_y, p.y)
+	var n_min_y := 0.0
+	for p in n_poly:
+		n_min_y = minf(n_min_y, p.y)
+	_check(s_w > 1.15, "S 第 4 帧应横向拉宽到 >1.15R，实际 %.2fR" % s_w)
+	_check(s_max_y > 0.5 and s_max_y < 0.7, "S 第 4 帧纵深前缘应被压到 0.5~0.7R，实际 %.2fR" % s_max_y)
+	_check(n_min_y < -0.5 and n_min_y > -0.7, "N 第 4 帧纵深前缘应被压到 -0.5~-0.7R，实际 %.2fR" % n_min_y)
+	var e_poly := Run.qi_outline(0, 3)
+	var e_w := 0.0
+	for p in e_poly:
+		e_w = maxf(e_w, absf(p.y))
+	_check(s_w > e_w + 0.4, "S 横向宽度应明显大于 E 的翼宽（%.2fR vs %.2fR）" % [s_w, e_w])
+
+
+func _test_qi_launch_octant() -> void:
+	# 出波吸附到屏幕 8 向档位：22° → E，23° → SE（45°），轨迹与月牙朝向同一轴线；无 battlefield 时世界=屏幕
+	var l0 := run_without_bf()._qi_launch(Vector2.ZERO, deg_to_rad(22.0))
+	var l1 := run_without_bf()._qi_launch(Vector2.ZERO, deg_to_rad(23.0))
+	_check(int(l0.di) == 0 and is_equal_approx(float(l0.angle), 0.0), "22° 应吸附 E 档，实际 di=%d" % int(l0.di))
+	_check(int(l1.di) == 1 and is_equal_approx(float(l1.angle), PI * 0.25), "23° 应吸附 SE 档，实际 di=%d" % int(l1.di))
+	_check(Vector2(l1.wdir).is_equal_approx(Vector2.from_angle(PI * 0.25)), "无洞窟时发射方向应等于屏幕档位方向")
+
+
+func run_without_bf() -> Run:
+	var run := Run.new()
+	return run
 
 
 func _test_parallel_wall_not_hit() -> void:
@@ -176,10 +212,19 @@ func _test_pierce_and_save() -> void:
 	saved = wave.to_save_dict([], [])
 	var restored: Run.Shot = Run.Shot.from_save_dict(saved, [], [])
 	_check(is_equal_approx(restored.afterglow, 0.33), "存档往返应保留 afterglow，实际 %.3f" % restored.afterglow)
+	wave.qi_di = 2
+	var saved2 := wave.to_save_dict([], [])
+	var restored2: Run.Shot = Run.Shot.from_save_dict(saved2, [], [])
+	_check(restored2.qi_di == 2, "存档往返应保留 qi_di，实际 %d" % restored2.qi_di)
+	var legacy := saved2.duplicate()
+	legacy.erase("qi_di")
+	var restored3: Run.Shot = Run.Shot.from_save_dict(legacy, [], [])
+	_check(restored3.qi_di == -1, "旧存档无 qi_di 时应回落 -1，实际 %d" % restored3.qi_di)
 
 
 func _test() -> void:
 	_test_outline()
+	_test_qi_launch_octant()
 	_test_parallel_wall_not_hit()
 	_test_visible_front_hits_wall()
 	_test_dissipate_afterglow_timing()

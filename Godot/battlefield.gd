@@ -444,6 +444,14 @@ func fan_world_dir(origin: Vector2, aim: float) -> Vector2:
 	var d := w1 - origin
 	return d.normalized() if d.length_squared() > 1e-8 else aim_v
 
+## fan_world_dir 的逆：世界点 target 相对 origin 在屏幕上的方向（屏幕系罗盘角）。追击锁定时把世界方向换回瞄准系。
+func screen_angle_to(origin: Vector2, target: Vector2) -> float:
+	if cavern == null:
+		var dv := target - origin
+		return dv.angle() if dv.length_squared() > 1e-8 else 0.0
+	var d := to_screen(target) - to_screen(origin)
+	return d.angle() if d.length_squared() > 1e-8 else 0.0
+
 ## 这个位置的东西在画面上放大几倍：离镜头越近越大
 func _near(at: Vector2) -> float:
 	var far := cavern.distance_px()
@@ -1010,7 +1018,6 @@ func _qi_wave_state(wave: Run.Shot) -> Dictionary:
 		return {}
 	var age: float = m.age
 	var fade := clampf(wave.life / 0.32, 0.0, 1.0) * float(m.fade_in) * WAVE_OPACITY
-	var angle: float = m.angle
 	var radius: float = m.radius
 	var center: Vector2 = m.center
 	var scale := 1.0
@@ -1039,8 +1046,10 @@ func _qi_wave_state(wave: Run.Shot) -> Dictionary:
 		shadow = dp < 0.5
 	if fade <= 0.01:
 		return {}
-	# 八分象限选图（0°=E，顺时针每 45° 一向），不旋转贴图
-	var di := int(round(fposmod(angle, TAU) / (PI * 0.25))) % 8
+	# 八分象限选图（0°=E，顺时针每 45° 一向），不旋转贴图。档位由出波时按屏幕罗盘锁定（wave.qi_di），
+	# 不再拿世界速度角去凑——玩家离屏幕中心较远时扇角补偿会把世界角推出本象限（如屏幕正下被算成 115°→选 SW）。
+	var di: int = run._wave_di(wave)
+	var sangle: float = float(di) * PI * 0.25
 	# HD-2D 下乘 near(wave.pos)，位置走 to_screen（图层的局部坐标与 battlefield 相同）
 	var k := _near(wave.pos) if cavern != null else 1.0
 	var sc := (to_screen(center) - position) if cavern != null else center
@@ -1054,15 +1063,13 @@ func _qi_wave_state(wave: Run.Shot) -> Dictionary:
 	# —— 深度：用剑气本体位置（判定中心）的地图 y 与主角脚底比 ——
 	#    朝上 / 斜上（N / NW / NE）：剑气飞到主角身后，主角遮住剑气末端；
 	#    朝下 / 横向（S / SE / SW / E / W）：剑气压在主角之前
-	var dirv := Vector2.from_angle(angle)
-	var ground: Vector2 = sc + dirv * (size * 0.04) + Vector2(0.0, size * 0.27)
 	var behind: bool = float(wave.pos.y) < float(run.player.pos.y) - 4.0
 	# —— 高物遮挡：剑气的贴地点站在摆件身后时，按高物层把被挡的像素挖掉 ——
 	var cut := 0.0
 	if cavern != null and cavern.covers(wave.pos, radius * 1.2):
 		cut = QI_COVER_CUT
 	return {
-		"fade": fade, "angle": angle, "frame": frame, "di": di, "k": k, "sc": sc, "size": size, "radius": radius,
+		"fade": fade, "angle": sangle, "frame": frame, "di": di, "k": k, "sc": sc, "size": size, "radius": radius,
 		"behind": behind, "cut": cut, "shadow": shadow,
 		"origin": px_origin, "px_origin": px_origin, "px_size": px_size,
 		"cell_origin": Vector2(float(frame % QI_COLS), float(frame / QI_COLS)) * QI3_CELL_UV,
@@ -1083,13 +1090,16 @@ func _draw_qi_fx(c: CanvasItem) -> void:
 			continue
 		var dp := clampf(1.0 - wave.dissipate / QI_DISSIPATE_TIME, 0.0, 1.0)
 		var center: Vector2 = m.center
-		var angle: float = m.angle
+		var di: int = run._wave_di(wave)
+		var sangle: float = float(di) * PI * 0.25
 		var radius: float = m.radius
-		var dir := Vector2.from_angle(angle)
+		var dir := Vector2.from_angle(sangle)
 		var tint: Color = (wave.color as Color).lerp(Color.WHITE, 0.55)
-		var k := _near(center) if cavern != null else 1.0
+		var k := _near(wave.pos) if cavern != null else 1.0
+		var s0: Vector2 = (to_screen(center) - position) if cavern != null else center
 		var spread := 1.0 + 0.22 * ease(dp, 0.4)
-		var local := Run.qi_outline(_wave_frame(wave))
+		# 逐向轮廓（贴图格/屏幕坐标，R 单位）：碎光从月牙实际可见轮廓上飞出
+		var local := Run.qi_outline(di, _wave_frame(wave))
 		var n := local.size()
 		if n <= 0:
 			continue
@@ -1099,14 +1109,12 @@ func _draw_qi_fx(c: CanvasItem) -> void:
 			var rnd_b := fposmod(sin(float(i) * 78.233 + wave.pos.x * 0.0077 + wave.pos.y * 0.0191) * 15731.743, 1.0)
 			var rnd_c := fposmod(sin(float(i) * 39.346 + wave.pos.x * 0.0311 + wave.pos.y * 0.0117) * 24634.6345, 1.0)
 			var base: Vector2 = local[(i * 5) % n]
-			var theta := atan2(base.y, base.x)
-			var start_len := base.length() * radius * spread
-			var out_dir := Vector2.from_angle(angle + theta)
+			var out_dir := base.normalized()
 			var life_p := clampf((dp - rnd_a * 0.25) / 0.75, 0.0, 1.0)
 			if life_p <= 0.0 or life_p >= 1.0:
 				continue
-			var off: Vector2 = out_dir * start_len + out_dir * ((8.0 + 26.0 * rnd_b) * ease(life_p, 0.55)) + dir * (10.0 * life_p) + Vector2(0.0, 6.0 * life_p * life_p)
-			var pos: Vector2 = (to_screen(center) - position + off * k) if cavern != null else center + off
+			var off: Vector2 = base * (radius * spread) + out_dir * ((8.0 + 26.0 * rnd_b) * ease(life_p, 0.55)) + dir * (10.0 * life_p) + Vector2(0.0, 6.0 * life_p * life_p)
+			var pos: Vector2 = s0 + off * k
 			pos = (pos / QI_PIXEL).round() * QI_PIXEL
 			var block: float = maxf(QI_PIXEL, roundf((5.0 - 2.0 * life_p) * k / QI_PIXEL) * QI_PIXEL)
 			var a := pow(1.0 - life_p, 1.3) * (0.55 + 0.45 * rnd_c)

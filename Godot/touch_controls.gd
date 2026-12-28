@@ -1,6 +1,6 @@
 extends Control
-# 手机虚拟按键：左摇杆移动 + 右侧「斩」攻击盘（拖动定向，轻触自动瞄准）+ 右上暂停
-# 仅在触屏设备上显示；主场景通过 move_vec / aim_vec / attack_held / attack_pressed / pause_pressed / tap_pos 读取状态
+# 手机虚拟按键：左摇杆移动 + 右侧「斩」攻击键（只负责出招，不再拖动瞄准：普攻/蓄力方向由主角当前面朝方向决定）+ 右上暂停
+# 仅在触屏设备上显示；主场景通过 move_vec / attack_held / attack_pressed / pause_pressed / tap_pos 读取状态
 
 const FONT := preload("res://assets/fonts/coldsteel_font.ttf")
 
@@ -26,7 +26,6 @@ const TRAVEL_RADIUS := 28.0
 const RUN_THRESHOLD := 0.9
 
 var move_vec := Vector2.ZERO
-var aim_vec := Vector2.ZERO
 var attack_held := false
 var attack_pressed := false
 var pause_pressed := false
@@ -60,7 +59,7 @@ var interact_pressed := false
 var travel_step := 0
 
 var _move_finger := -1
-var _aim_finger := -1
+var _attack_finger := -1
 var _dash_finger := -1
 var _charge_finger := -1
 var _knob := Vector2.ZERO
@@ -86,12 +85,11 @@ func clear_frame() -> void:
 ## 血脉觉醒全屏动画期间清空所有手指状态，防止隐藏前的按住在动画结束后残留
 func reset_all() -> void:
 	_move_finger = -1
-	_aim_finger = -1
+	_attack_finger = -1
 	_dash_finger = -1
 	_charge_finger = -1
 	_knob = Vector2.ZERO
 	move_vec = Vector2.ZERO
-	aim_vec = Vector2.ZERO
 	attack_held = false
 	dash_held = false
 	charge_held = false
@@ -117,7 +115,7 @@ func _input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			_handle_touch(0, mb.position, mb.pressed)
 	elif event is InputEventMouseMotion:
-		if _move_finger == 0 or _aim_finger == 0:
+		if _move_finger == 0:
 			_handle_drag(0, (event as InputEventMouseMotion).position)
 
 
@@ -132,10 +130,9 @@ func _handle_touch(index: int, pos: Vector2, pressed: bool) -> void:
 		if pos.distance_to(TREASURE_CENTER) <= TREASURE_RADIUS * 1.32:
 			treasure_pressed = true
 		elif pos.distance_to(ATK_CENTER) <= ATK_RADIUS * 1.30:
-			_aim_finger = index
+			_attack_finger = index
 			attack_held = true
 			attack_pressed = true
-			_update_aim(pos)
 		elif pos.distance_to(PAUSE_CENTER) <= PAUSE_RADIUS * 1.70:
 			pause_pressed = true
 		elif charge_unlocked and pos.distance_to(CHARGE_CENTER) <= CHARGE_RADIUS * 1.32:
@@ -155,10 +152,9 @@ func _handle_touch(index: int, pos: Vector2, pressed: bool) -> void:
 		if index == _move_finger:
 			_move_finger = -1
 			move_vec = Vector2.ZERO
-		if index == _aim_finger:
-			_aim_finger = -1
+		if index == _attack_finger:
+			_attack_finger = -1
 			attack_held = false
-			aim_vec = Vector2.ZERO
 		if index == _dash_finger:
 			_dash_finger = -1
 			dash_held = false
@@ -194,8 +190,6 @@ func is_running() -> bool:
 func _handle_drag(index: int, pos: Vector2) -> void:
 	if index == _move_finger:
 		_update_move(pos)
-	elif index == _aim_finger:
-		_update_aim(pos)
 
 
 func _update_move(pos: Vector2) -> void:
@@ -205,14 +199,6 @@ func _update_move(pos: Vector2) -> void:
 		move_vec = Vector2.ZERO
 	else:
 		move_vec = clamped
-
-
-func _update_aim(pos: Vector2) -> void:
-	var offset := pos - ATK_CENTER
-	if offset.length() < 20.0:
-		aim_vec = Vector2.ZERO
-	else:
-		aim_vec = offset.normalized()
 
 
 func _draw() -> void:
@@ -243,9 +229,6 @@ func _draw() -> void:
 	draw_arc(ATK_CENTER, ATK_RADIUS, 0.0, TAU, 56, atk_ring, 2.0, true)
 	if buy_mode:
 		draw_arc(ATK_CENTER, ATK_RADIUS - 6.0, 0.0, TAU, 48, Color(atk_ring.r, atk_ring.g, atk_ring.b, 0.42), 1.5, true)
-	elif aim_vec != Vector2.ZERO:
-		draw_line(ATK_CENTER, ATK_CENTER + aim_vec * ATK_RADIUS * 1.32, Color(0.62, 0.91, 0.93, 0.85), 3.0, true)
-		draw_circle(ATK_CENTER + aim_vec * ATK_RADIUS * 1.32, 4.0, Color(0.62, 0.91, 0.93, 0.95))
 	if buy_mode:
 		_text_center("购买", ATK_CENTER + Vector2(0, -7.0), 28, atk_text)
 		var sub := "%d 金" % buy_price if buy_affordable else "金币不足"
