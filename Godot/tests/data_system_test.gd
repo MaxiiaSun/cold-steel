@@ -58,7 +58,8 @@ func _test() -> void:
 	var errors := Data.validate()
 	_check(errors.is_empty(), "DataRegistry validation failed: %s" % ", ".join(errors))
 
-	_check(Data.items().size() == 9, "Expected 9 items in items.json")
+	_check(Data.items().size() == 10, "Expected 10 items in items.json (9 奇珍 + 血瓶)")
+	_check(Data.item_index(Run.BLOOD_VIAL) >= 0 and bool(Data.item(Data.item_index(Run.BLOOD_VIAL)).get("consumable", false)), "血瓶应为商店专属消耗品")
 	_check(Data.treasures().size() == 2 and Data.treasure_index("invisibility_smoke") == 0,
 		"treasures.json should expose 隐身烟雾 as the first treasure")
 	_check(Data.treasure_index("juxtaposition") == 1 and not bool(Data.treasure_by_id("juxtaposition").passive)

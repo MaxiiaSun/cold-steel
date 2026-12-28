@@ -249,3 +249,7 @@ func draw_enemy(canvas: CanvasItem, enemy: Run.Enemy, foot: Vector2, tint: Color
 	canvas.draw_texture_rect_region(_pixel_view.get_texture(),
 		Rect2((foot - FOOT * PIXEL_SCALE).round(), source.size * PIXEL_SCALE), source, tint)
 	return true
+
+## 被高物挡住的剪影：X 光层用（与 draw_enemy 同一格纹理，着色器按高物层 alpha 只留被挡像素）
+func draw_xray(canvas: CanvasItem, enemy: Run.Enemy, foot: Vector2, tint: Color) -> bool:
+	return draw_enemy(canvas, enemy, foot, tint)

@@ -51,7 +51,7 @@ func _test_initial_and_soldiers() -> void:
 		soldiers.append(enemy)
 	var max_melee := 0
 	var touched := {}
-	for i in 420:
+	for i in 900:                       # 15s：含每次出手后 1.5s 令牌休眠
 		run.update_enemies(1.0 / 60.0)
 		var used := run.attack_tokens_in_use(Run.ATTACK_TOKEN_MELEE)
 		max_melee = maxi(max_melee, used)
@@ -61,6 +61,53 @@ func _test_initial_and_soldiers() -> void:
 				touched[s.get_instance_id()] = true
 	_check(max_melee == 2, "三只近战怪的令牌上限应能让 2 只同时出手，实际最多 %d" % max_melee)
 	_check(touched.size() == 3, "2 枚近战令牌应在攻击结束后轮到三只怪，实际出手 %d 只" % touched.size())
+
+
+## 攻击结束后令牌休眠 1.5s：期间仍算占用、刚出手的怪也不能立刻再拿，到期才回到令牌池
+func _test_rest_delay() -> void:
+	var run := _open_run()
+	run.enemies.clear()
+	run.bullets.clear()
+	run.hazards.clear()
+	var p := run.player
+	p.pos = run.dungeon.center()
+	p.hp = 0.0                          # 只测令牌计时，不让持械怪发起新攻击
+	var a := run.spawn_enemy(Run.EnemyType.SKELETON, p.pos + Vector2(-300, 0))
+	var b := run.spawn_enemy(Run.EnemyType.SKELETON, p.pos + Vector2(300, 0))
+	var c := run.spawn_enemy(Run.EnemyType.SKELETON, p.pos + Vector2(0, 300))
+	_check(run.try_acquire_attack_token(a, Run.ATTACK_TOKEN_MELEE), "A 应拿到近战令牌")
+	_check(run.try_acquire_attack_token(b, Run.ATTACK_TOKEN_MELEE), "B 应拿到第二枚近战令牌")
+	_check(not run.try_acquire_attack_token(c, Run.ATTACK_TOKEN_MELEE), "两枚都在用时 C 不应拿到令牌")
+	run.release_attack_token(a)
+	_check(a.attack_token_kind == "" and run.attack_tokens_in_use(Run.ATTACK_TOKEN_MELEE) == 2,
+		"A 攻击结束后令牌不应立刻归还（休眠中仍算占用）")
+	_check(not run.try_acquire_attack_token(a, Run.ATTACK_TOKEN_MELEE), "A 在 1.5s 休眠内不能立刻再拿令牌")
+	_check(not run.try_acquire_attack_token(c, Run.ATTACK_TOKEN_MELEE), "A 的令牌休眠中 C 也不应拿到")
+	var dt := 1.0 / 60.0
+	for i in 84:                        # 1.4s
+		run.update_enemies(dt)
+	_check(run.attack_tokens_in_use(Run.ATTACK_TOKEN_MELEE) == 2, "1.4s 时令牌仍未归还")
+	for i in 8:                         # 累计 1.533s
+		run.update_enemies(dt)
+	_check(run.attack_tokens_in_use(Run.ATTACK_TOKEN_MELEE) == 1,
+		"满 1.5s 后 A 的令牌应归还令牌池")
+	_check(run.try_acquire_attack_token(c, Run.ATTACK_TOKEN_MELEE), "归还后 C 应抢先能拿到令牌")
+	# 休眠刚结束时原持有者 A 先让位，不跟等待者抢
+	var run2 := _open_run()
+	run2.enemies.clear(); run2.bullets.clear(); run2.hazards.clear()
+	run2.player.pos = run2.dungeon.center()
+	run2.player.hp = 0.0
+	var a2 := run2.spawn_enemy(Run.EnemyType.SKELETON, run2.player.pos + Vector2(-300, 0))
+	var b2 := run2.spawn_enemy(Run.EnemyType.SKELETON, run2.player.pos + Vector2(300, 0))
+	run2.try_acquire_attack_token(a2, Run.ATTACK_TOKEN_MELEE)
+	run2.try_acquire_attack_token(b2, Run.ATTACK_TOKEN_MELEE)
+	run2.release_attack_token(a2)
+	for i in 91:
+		run2.update_enemies(dt)
+	_check(not run2.try_acquire_attack_token(a2, Run.ATTACK_TOKEN_MELEE), "到期那一帧原持有者应先让位")
+	for i in 5:
+		run2.update_enemies(dt)
+	_check(run2.try_acquire_attack_token(a2, Run.ATTACK_TOKEN_MELEE), "没人要时原持有者稍后仍可拿回")
 
 
 func _test_ranged() -> void:
@@ -153,11 +200,12 @@ func _test_kinds() -> void:
 func _test() -> void:
 	preload("res://tests/test_saves.gd").isolate("attack_token_test")
 	_test_initial_and_soldiers()
+	_test_rest_delay()
 	_test_ranged()
 	_test_room_progress()
 	_test_kinds()
 	if failures > 0:
 		printerr("attack_token_test: %d failures" % failures)
 	else:
-		print("PASS attack_token_test: 初始 2/1、出手占用与回收、远程上限、5 房随机扩容、保存字段、招式分类")
+		print("PASS attack_token_test: 初始 2/1、出手占用与回收、结束休眠 1.5s、远程上限、5 房随机扩容、保存字段、招式分类")
 	quit(1 if failures > 0 else 0)

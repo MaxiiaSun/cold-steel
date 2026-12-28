@@ -43,10 +43,100 @@ const CHARGE_LUNGE_OFFSETS := [
 const BREATH_THRESHOLD := 60.0
 # 满蓄剑气在释放动画 f7（t=0.233s，刀尖速度峰值帧）出手：0.2333 / CHARGED_SWING_DURATION(0.52) ≈ 0.4487
 const WAVE_RELEASE_PROGRESS := 0.4487
-# 剑气刀弧分段数，必须与 battlefield.gd 的 WAVE_ARC_STEPS 一致（绘制与判定共用几何）
-const WAVE_ARC_STEPS := 12
-const QI_DISSIPATE_TIME := 0.10          # 撞硬材质后的消散时长（与 battlefield.gd 一致：停在原地 3 tick 淡出）
-const WAVE_HARD_RADIUS_SCALE := 1.30     # 撞硬材质的判定半径 = 判定半径 × 1.30（贴图亮核最前端约在 1.3R 处）
+# 剑气八向图集逐帧播放：每帧占用的 30fps tick 数，合计 34 tick ≈ 1.133 s（与 battlefield.gd 的 QI_FRAME_TICKS 一致，绘制/判定同一帧）
+const QI_FRAME_TICKS := [2.0, 3.0, 4.0, 5.0, 5.0, 5.0, 5.0, 5.0]
+# 剑气碰撞轮廓（v2.00 八向分表）：每个方向、每一帧都从对应图集 base_<DIR>.bin 实测月牙可见主体
+# （tools/qi_outline_table.py 生成），原点 = 贴图格中心（= 判定弧心 = battlefield._qi_wave_state 摆格子的位置），
+# 坐标就是贴图格/屏幕坐标（0°=右，顺时针，y 向下），单位 = 当前判定半径 R。
+# 之前只有 E 向一份、按 45° 档位旋转给其余 7 向用：S/N 在 24° 俯角下被压扁拉宽、SE/SW 是斜的，几何完全对不上，
+# 会出现"看见月牙前缘打到了却没判定 / 没看见就消散"。现在 wall / 硬摆件 / 敌人 / 虫卵共用这一份逐向实测轮廓，
+# 再由 run._wave_polygon 通过 to_screen/to_map 把屏幕上的贴图轮廓映射回地面世界坐标：看到哪里打到哪里。
+const QI_OUTLINE_DIRS := [
+	[  # E
+		[0.73, 0.66, 0.46, 0.41, 0.30, 0.28, 0.26, 0.25, 0.23, 0.07, 0.07, 0.06, 0.05, 0.05, 0.05, 0.05, 0.04, 0.15, 0.15, 0.18, 0.16, 0.12, 0.10, 0.12, 0.11, 0.15, 0.15, 0.31, 0.32, 0.32, 0.34, 0.37, 0.45, 0.49, 0.48, 0.70],
+		[0.93, 0.85, 0.72, 0.60, 0.50, 0.44, 0.40, 0.36, 0.35, 0.34, 0.04, 0.04, 0.04, 0.06, 0.07, 0.12, 0.13, 0.12, 0.42, 0.45, 0.25, 0.12, 0.12, 0.10, 0.15, 0.15, 0.13, 0.43, 0.44, 0.45, 0.49, 0.54, 0.61, 0.71, 0.82, 0.91],
+		[1.14, 1.04, 0.91, 0.78, 0.70, 0.58, 0.53, 0.49, 0.47, 0.46, 0.05, 0.06, 0.06, 0.07, 0.09, 0.14, 0.21, 0.19, 0.59, 0.62, 0.34, 0.19, 0.14, 0.21, 0.19, 0.17, 0.52, 0.52, 0.53, 0.55, 0.59, 0.64, 0.80, 0.88, 1.00, 1.09],
+		[1.28, 1.14, 1.00, 0.87, 0.79, 0.65, 0.59, 0.56, 0.54, 0.54, 0.57, 0.59, 0.07, 0.09, 0.10, 0.19, 0.24, 0.35, 0.69, 0.64, 0.35, 0.22, 0.31, 0.31, 0.21, 0.64, 0.62, 0.59, 0.60, 0.62, 0.66, 0.72, 0.86, 0.95, 1.08, 1.20],
+		[1.18, 1.07, 0.95, 0.83, 0.75, 0.62, 0.55, 0.52, 0.50, 0.50, 0.51, 0.52, 0.06, 0.07, 0.09, 0.14, 0.24, 0.23, 0.64, 0.66, 0.36, 0.22, 0.26, 0.26, 0.20, 0.17, 0.55, 0.54, 0.55, 0.57, 0.61, 0.67, 0.82, 0.90, 1.03, 1.13],
+		[1.21, 1.09, 0.84, 0.47, 0.39, 0.34, 0.30, 0.31, 0.32, 0.26, 0.07, 0.07, 0.07, 0.09, 0.12, 0.16, 0.19, 0.35, 0.57, 0.31, 0.16, 0.17, 0.22, 0.19, 0.16, 0.13, 0.51, 0.50, 0.51, 0.53, 0.57, 0.63, 0.70, 0.83, 0.96, 1.09],
+		[1.09, 1.06, 0.52, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.31, 0.32, 0.34, 0.37, 0.42, 0.48, 0.57, 0.79, 1.06],
+		[0.79, 0.62, 0.49, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.54, 0.63, 0.73],
+	],
+	[  # SE
+		[0.71, 0.71, 0.68, 0.61, 0.50, 0.33, 0.26, 0.26, 0.22, 0.22, 0.28, 0.28, 0.26, 0.29, 0.33, 0.40, 0.44, 0.26, 0.23, 0.21, 0.29, 0.28, 0.24, 0.19, 0.14, 0.15, 0.15, 0.14, 0.14, 0.20, 0.17, 0.18, 0.47, 0.49, 0.52, 0.52],
+		[0.89, 0.90, 0.87, 0.78, 0.65, 0.56, 0.49, 0.43, 0.41, 0.38, 0.39, 0.42, 0.42, 0.45, 0.51, 0.59, 0.69, 0.09, 0.17, 0.33, 0.42, 0.54, 0.53, 0.32, 0.19, 0.15, 0.14, 0.19, 0.17, 0.15, 0.14, 0.14, 0.14, 0.70, 0.77, 0.85],
+		[1.12, 1.12, 1.07, 1.00, 0.81, 0.70, 0.62, 0.56, 0.53, 0.52, 0.50, 0.57, 0.57, 0.60, 0.68, 0.80, 0.93, 0.17, 0.23, 0.43, 0.55, 0.72, 0.45, 0.41, 0.20, 0.18, 0.32, 0.22, 0.20, 0.17, 0.16, 0.16, 0.77, 0.85, 0.94, 1.03],
+		[1.22, 1.22, 1.16, 1.10, 0.88, 0.76, 0.68, 0.63, 0.59, 0.57, 0.55, 0.62, 0.67, 0.67, 0.77, 0.91, 1.12, 1.18, 0.24, 0.47, 0.57, 0.80, 0.74, 0.43, 0.25, 0.20, 0.33, 0.32, 0.23, 0.21, 0.19, 0.84, 0.88, 0.95, 1.04, 1.22],
+		[1.15, 1.15, 1.09, 1.03, 0.83, 0.70, 0.63, 0.58, 0.55, 0.53, 0.53, 0.58, 0.62, 0.63, 0.71, 0.84, 1.02, 1.04, 0.26, 0.49, 0.59, 0.80, 0.50, 0.44, 0.24, 0.28, 0.34, 0.24, 0.21, 0.18, 0.17, 0.45, 0.81, 0.88, 0.97, 1.07],
+		[1.06, 1.12, 1.05, 1.04, 0.85, 0.73, 0.55, 0.50, 0.35, 0.29, 0.28, 0.29, 0.30, 0.34, 0.37, 0.44, 0.52, 0.54, 0.28, 0.39, 0.62, 0.63, 0.30, 0.23, 0.29, 0.31, 0.23, 0.11, 0.11, 0.10, 0.10, 0.40, 0.76, 0.83, 0.91, 1.00],
+		[0.82, 1.00, 1.00, 0.92, 0.79, 0.59, 0.30, 0.27, 0.25, 0.23, 0.23, 0.21, 0.21, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.47, 0.52, 0.59, 0.65],
+		[0.60, 0.61, 0.63, 0.54, 0.41, 0.34, 0.28, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04],
+	],
+	[  # S
+		[0.61, 0.54, 0.51, 0.37, 0.32, 0.29, 0.36, 0.35, 0.34, 0.35, 0.34, 0.35, 0.37, 0.31, 0.32, 0.40, 0.53, 0.55, 0.62, 0.25, 0.21, 0.08, 0.10, 0.12, 0.14, 0.13, 0.15, 0.15, 0.14, 0.12, 0.09, 0.10, 0.15, 0.14, 0.22, 0.21],
+		[0.86, 0.83, 0.75, 0.66, 0.60, 0.53, 0.49, 0.46, 0.44, 0.45, 0.45, 0.46, 0.49, 0.53, 0.59, 0.65, 0.79, 0.82, 0.86, 0.19, 0.18, 0.21, 0.14, 0.16, 0.22, 0.21, 0.24, 0.28, 0.17, 0.12, 0.13, 0.13, 0.12, 0.14, 0.21, 0.18],
+		[1.07, 1.01, 0.93, 0.81, 0.74, 0.66, 0.60, 0.57, 0.55, 0.56, 0.55, 0.57, 0.60, 0.66, 0.74, 0.86, 1.04, 1.06, 1.13, 0.23, 0.23, 0.28, 0.19, 0.19, 0.28, 0.27, 0.31, 0.37, 0.23, 0.19, 0.17, 0.18, 0.15, 0.17, 0.27, 1.07],
+		[1.24, 1.14, 1.11, 0.91, 0.81, 0.72, 0.64, 0.61, 0.59, 0.61, 0.60, 0.61, 0.64, 0.70, 0.80, 0.94, 1.12, 1.19, 1.31, 1.33, 0.25, 0.30, 0.24, 0.21, 0.29, 0.29, 0.34, 0.41, 0.28, 0.25, 0.19, 0.20, 0.18, 0.19, 0.33, 1.26],
+		[1.13, 1.06, 0.97, 0.86, 0.76, 0.67, 0.62, 0.58, 0.56, 0.57, 0.56, 0.58, 0.61, 0.67, 0.75, 0.88, 1.06, 1.10, 1.20, 1.20, 0.21, 0.29, 0.28, 0.19, 0.22, 0.29, 0.34, 0.40, 0.27, 0.24, 0.20, 0.21, 0.18, 0.31, 0.32, 1.14],
+		[1.04, 0.97, 0.87, 0.78, 0.69, 0.65, 0.59, 0.55, 0.55, 0.56, 0.60, 0.59, 0.63, 0.69, 0.70, 0.70, 0.58, 0.65, 0.67, 0.29, 0.26, 0.25, 0.28, 0.32, 0.30, 0.38, 0.25, 0.15, 0.15, 0.12, 0.13, 0.15, 0.15, 0.10, 0.08, 1.04],
+		[0.56, 0.54, 0.51, 0.46, 0.49, 0.52, 0.52, 0.51, 0.50, 0.50, 0.51, 0.55, 0.59, 0.61, 0.61, 0.46, 0.51, 0.50, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.57],
+		[0.04, 0.04, 0.04, 0.39, 0.36, 0.33, 0.30, 0.29, 0.29, 0.32, 0.30, 0.30, 0.30, 0.32, 0.36, 0.37, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04],
+	],
+	[  # SW
+		[0.21, 0.22, 0.48, 0.40, 0.33, 0.29, 0.26, 0.24, 0.27, 0.27, 0.22, 0.24, 0.27, 0.29, 0.52, 0.61, 0.70, 0.73, 0.73, 0.55, 0.53, 0.51, 0.19, 0.20, 0.19, 0.16, 0.15, 0.11, 0.12, 0.25, 0.25, 0.21, 0.26, 0.24, 0.21, 0.20],
+		[0.18, 0.09, 0.68, 0.61, 0.52, 0.47, 0.43, 0.41, 0.40, 0.41, 0.42, 0.45, 0.51, 0.57, 0.66, 0.80, 0.89, 0.92, 0.91, 0.90, 0.77, 0.70, 0.64, 0.17, 0.15, 0.14, 0.16, 0.18, 0.21, 0.16, 0.20, 0.32, 0.43, 0.53, 0.21, 0.27],
+		[0.28, 0.15, 0.91, 0.76, 0.65, 0.59, 0.53, 0.55, 0.55, 0.49, 0.55, 0.58, 0.63, 0.71, 0.83, 1.00, 1.08, 1.12, 1.13, 1.14, 0.98, 0.89, 0.82, 0.18, 0.18, 0.17, 0.17, 0.19, 0.23, 0.28, 0.25, 0.34, 0.50, 0.72, 0.35, 0.38],
+		[0.41, 1.15, 1.08, 0.88, 0.75, 0.66, 0.60, 0.62, 0.60, 0.55, 0.60, 0.64, 0.69, 0.78, 0.90, 1.12, 1.17, 1.23, 1.24, 1.25, 1.09, 1.00, 0.93, 0.18, 0.17, 0.17, 0.17, 0.20, 0.25, 0.29, 0.26, 0.32, 0.53, 0.80, 0.82, 0.43],
+		[0.31, 0.99, 0.97, 0.80, 0.68, 0.62, 0.56, 0.59, 0.57, 0.52, 0.57, 0.60, 0.66, 0.73, 0.85, 1.05, 1.11, 1.17, 1.17, 1.18, 1.03, 0.93, 0.86, 0.18, 0.18, 0.18, 0.17, 0.19, 0.22, 0.30, 0.29, 0.34, 0.52, 0.78, 0.41, 0.45],
+		[0.05, 0.90, 0.87, 0.71, 0.61, 0.54, 0.49, 0.47, 0.46, 0.46, 0.48, 0.52, 0.58, 0.67, 0.79, 0.99, 1.15, 1.18, 1.03, 0.69, 0.63, 0.57, 0.52, 0.22, 0.23, 0.21, 0.21, 0.24, 0.26, 0.27, 0.34, 0.45, 0.55, 0.30, 0.31, 0.05],
+		[0.04, 0.44, 0.40, 0.34, 0.30, 0.26, 0.25, 0.24, 0.23, 0.24, 0.26, 0.28, 0.31, 0.48, 0.70, 0.90, 1.09, 1.13, 0.70, 0.66, 0.58, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04],
+		[0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.25, 0.29, 0.34, 0.41, 0.53, 0.65, 0.62, 0.61, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04],
+	],
+	[  # W
+		[0.06, 0.06, 0.04, 0.04, 0.04, 0.05, 0.07, 0.07, 0.06, 0.06, 0.23, 0.25, 0.26, 0.28, 0.31, 0.41, 0.47, 0.47, 0.73, 0.70, 0.52, 0.51, 0.45, 0.37, 0.34, 0.33, 0.18, 0.15, 0.12, 0.08, 0.08, 0.09, 0.16, 0.16, 0.15, 0.17],
+		[0.41, 0.04, 0.04, 0.05, 0.06, 0.07, 0.06, 0.06, 0.05, 0.34, 0.35, 0.37, 0.40, 0.45, 0.52, 0.61, 0.74, 0.87, 0.95, 0.92, 0.83, 0.71, 0.65, 0.53, 0.48, 0.45, 0.43, 0.42, 0.12, 0.13, 0.15, 0.14, 0.14, 0.17, 0.24, 0.39],
+		[0.58, 0.29, 0.08, 0.08, 0.14, 0.12, 0.08, 0.08, 0.44, 0.44, 0.45, 0.47, 0.51, 0.56, 0.65, 0.78, 0.93, 1.06, 1.15, 1.11, 1.00, 0.88, 0.79, 0.67, 0.60, 0.57, 0.55, 0.53, 0.13, 0.15, 0.16, 0.21, 0.22, 0.19, 0.33, 0.47],
+		[0.66, 0.30, 0.12, 0.11, 0.24, 0.19, 0.13, 0.55, 0.54, 0.52, 0.52, 0.55, 0.58, 0.64, 0.72, 0.87, 1.02, 1.17, 1.29, 1.21, 1.08, 0.95, 0.85, 0.73, 0.67, 0.63, 0.61, 0.61, 0.63, 0.64, 0.16, 0.21, 0.24, 0.22, 0.33, 0.53],
+		[0.61, 0.31, 0.11, 0.23, 0.22, 0.13, 0.10, 0.09, 0.46, 0.46, 0.47, 0.49, 0.53, 0.59, 0.66, 0.83, 0.97, 1.10, 1.20, 1.17, 1.04, 0.92, 0.83, 0.70, 0.64, 0.59, 0.57, 0.56, 0.56, 0.15, 0.16, 0.21, 0.24, 0.22, 0.36, 0.51],
+		[0.54, 0.13, 0.15, 0.12, 0.09, 0.08, 0.07, 0.04, 0.42, 0.42, 0.43, 0.45, 0.48, 0.53, 0.61, 0.72, 0.88, 1.05, 1.24, 1.19, 0.96, 0.60, 0.50, 0.44, 0.40, 0.40, 0.34, 0.15, 0.15, 0.16, 0.18, 0.19, 0.22, 0.29, 0.35, 0.53],
+		[0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.20, 0.20, 0.21, 0.25, 0.28, 0.34, 0.41, 0.55, 0.96, 1.10, 1.10, 0.91, 0.56, 0.45, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04],
+		[0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.52, 0.64, 0.80, 0.77, 0.64, 0.54, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04],
+	],
+	[  # NW
+		[0.23, 0.20, 0.21, 0.07, 0.05, 0.04, 0.05, 0.06, 0.05, 0.04, 0.04, 0.04, 0.05, 0.12, 0.12, 0.39, 0.43, 0.47, 0.60, 0.67, 0.68, 0.64, 0.56, 0.50, 0.44, 0.40, 0.36, 0.34, 0.33, 0.30, 0.31, 0.35, 0.39, 0.44, 0.20, 0.15],
+		[0.27, 0.32, 0.42, 0.41, 0.19, 0.06, 0.04, 0.04, 0.04, 0.04, 0.09, 0.09, 0.08, 0.09, 0.09, 0.56, 0.64, 0.73, 0.83, 0.87, 0.87, 0.83, 0.73, 0.63, 0.55, 0.50, 0.46, 0.44, 0.46, 0.45, 0.46, 0.50, 0.56, 0.63, 0.57, 0.26],
+		[0.37, 0.43, 0.60, 0.57, 0.28, 0.10, 0.08, 0.08, 0.19, 0.19, 0.16, 0.12, 0.11, 0.10, 0.10, 0.69, 0.79, 0.91, 1.06, 1.08, 1.07, 1.01, 0.88, 0.76, 0.68, 0.62, 0.58, 0.56, 0.58, 0.59, 0.59, 0.64, 0.71, 0.82, 0.85, 0.30],
+		[0.39, 0.43, 0.66, 0.61, 0.26, 0.16, 0.10, 0.09, 0.09, 0.17, 0.20, 0.19, 0.16, 0.14, 0.74, 0.81, 0.92, 1.03, 1.16, 1.19, 1.17, 1.14, 0.97, 0.84, 0.73, 0.67, 0.63, 0.61, 0.62, 0.66, 0.66, 0.71, 0.79, 0.93, 1.05, 0.31],
+		[0.39, 0.45, 0.64, 0.59, 0.29, 0.12, 0.10, 0.10, 0.20, 0.20, 0.17, 0.13, 0.12, 0.12, 0.12, 0.73, 0.84, 0.95, 1.10, 1.13, 1.12, 1.05, 0.91, 0.79, 0.71, 0.64, 0.61, 0.58, 0.60, 0.62, 0.62, 0.67, 0.75, 0.86, 0.92, 0.30],
+		[0.37, 0.49, 0.60, 0.29, 0.15, 0.22, 0.20, 0.13, 0.11, 0.09, 0.10, 0.04, 0.04, 0.26, 0.29, 0.67, 0.75, 0.85, 0.97, 1.02, 1.06, 1.02, 0.94, 0.79, 0.62, 0.56, 0.49, 0.36, 0.35, 0.36, 0.38, 0.41, 0.45, 0.51, 0.51, 0.32],
+		[0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.36, 0.42, 0.85, 0.98, 1.05, 0.95, 0.93, 0.85, 0.76, 0.58, 0.38, 0.34, 0.32, 0.31, 0.32, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04],
+		[0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.60, 0.60, 0.64, 0.53, 0.45, 0.39, 0.35, 0.32, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04],
+	],
+	[  # N
+		[0.51, 0.10, 0.08, 0.05, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.51, 0.51, 0.46, 0.46, 0.45, 0.42, 0.39, 0.37, 0.36, 0.36, 0.35, 0.37, 0.39, 0.42, 0.44, 0.46, 0.45, 0.50],
+		[0.70, 0.07, 0.08, 0.08, 0.10, 0.09, 0.09, 0.11, 0.11, 0.14, 0.14, 0.16, 0.06, 0.05, 0.05, 0.05, 0.04, 0.04, 0.72, 0.72, 0.69, 0.64, 0.60, 0.54, 0.51, 0.48, 0.47, 0.47, 0.46, 0.48, 0.50, 0.53, 0.57, 0.65, 0.68, 0.70],
+		[0.91, 0.21, 0.09, 0.10, 0.12, 0.14, 0.14, 0.15, 0.18, 0.23, 0.19, 0.23, 0.11, 0.10, 0.09, 0.07, 0.11, 0.11, 0.88, 0.88, 0.86, 0.83, 0.73, 0.66, 0.60, 0.57, 0.56, 0.56, 0.56, 0.57, 0.60, 0.66, 0.72, 0.80, 0.88, 0.91],
+		[1.06, 0.21, 0.08, 0.08, 0.10, 0.13, 0.14, 0.16, 0.20, 0.25, 0.23, 0.25, 0.25, 0.13, 0.13, 0.11, 0.12, 0.34, 1.04, 1.01, 0.96, 0.90, 0.79, 0.72, 0.66, 0.63, 0.61, 0.62, 0.61, 0.62, 0.65, 0.70, 0.78, 0.88, 0.99, 1.03],
+		[0.96, 0.21, 0.15, 0.09, 0.10, 0.14, 0.14, 0.15, 0.19, 0.24, 0.22, 0.25, 0.12, 0.12, 0.12, 0.14, 0.13, 0.32, 0.93, 0.93, 0.92, 0.86, 0.76, 0.69, 0.63, 0.60, 0.58, 0.59, 0.58, 0.59, 0.63, 0.67, 0.75, 0.85, 0.93, 0.96],
+		[0.54, 0.20, 0.17, 0.18, 0.18, 0.17, 0.19, 0.21, 0.09, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.22, 0.21, 0.85, 0.84, 0.80, 0.74, 0.68, 0.63, 0.60, 0.56, 0.56, 0.58, 0.60, 0.59, 0.62, 0.65, 0.63, 0.51, 0.54, 0.56],
+		[0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.48, 0.49, 0.49, 0.47, 0.45, 0.50, 0.53, 0.52, 0.52, 0.52, 0.54, 0.56, 0.58, 0.55, 0.44, 0.44, 0.04, 0.04],
+		[0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.41, 0.41, 0.38, 0.36, 0.34, 0.34, 0.36, 0.35, 0.34, 0.35, 0.37, 0.38, 0.04, 0.04, 0.04],
+	],
+	[  # NE
+		[0.60, 0.46, 0.42, 0.39, 0.10, 0.07, 0.06, 0.06, 0.05, 0.04, 0.04, 0.04, 0.04, 0.16, 0.15, 0.13, 0.21, 0.19, 0.19, 0.19, 0.24, 0.47, 0.41, 0.35, 0.32, 0.30, 0.33, 0.33, 0.36, 0.40, 0.44, 0.50, 0.56, 0.65, 0.67, 0.66],
+		[0.81, 0.71, 0.62, 0.54, 0.06, 0.06, 0.06, 0.06, 0.06, 0.07, 0.10, 0.11, 0.10, 0.10, 0.12, 0.34, 0.50, 0.32, 0.20, 0.26, 0.23, 0.65, 0.57, 0.51, 0.48, 0.45, 0.44, 0.45, 0.47, 0.50, 0.55, 0.63, 0.72, 0.83, 0.85, 0.86],
+		[1.04, 0.93, 0.82, 0.72, 0.09, 0.07, 0.07, 0.08, 0.08, 0.08, 0.11, 0.15, 0.18, 0.17, 0.18, 0.51, 0.67, 0.58, 0.47, 0.46, 0.85, 0.79, 0.70, 0.63, 0.58, 0.58, 0.59, 0.56, 0.59, 0.63, 0.68, 0.76, 0.88, 1.01, 1.05, 1.06],
+		[1.15, 1.12, 0.94, 0.84, 0.76, 0.09, 0.07, 0.08, 0.09, 0.10, 0.13, 0.17, 0.20, 0.20, 0.30, 0.56, 0.70, 0.45, 0.49, 0.48, 1.04, 0.90, 0.79, 0.71, 0.64, 0.64, 0.63, 0.61, 0.64, 0.68, 0.74, 0.84, 0.97, 1.12, 1.15, 1.16],
+		[1.08, 0.97, 0.87, 0.77, 0.09, 0.07, 0.07, 0.08, 0.07, 0.08, 0.11, 0.15, 0.20, 0.19, 0.19, 0.54, 0.70, 0.45, 0.50, 0.47, 0.89, 0.83, 0.73, 0.66, 0.60, 0.61, 0.61, 0.58, 0.61, 0.65, 0.71, 0.79, 0.91, 1.05, 1.09, 1.10],
+		[0.63, 0.55, 0.48, 0.41, 0.12, 0.12, 0.10, 0.09, 0.10, 0.11, 0.13, 0.15, 0.16, 0.22, 0.34, 0.54, 0.36, 0.26, 0.41, 0.30, 0.85, 0.77, 0.66, 0.60, 0.55, 0.52, 0.51, 0.52, 0.59, 0.58, 0.64, 0.75, 0.86, 1.08, 1.08, 1.08],
+		[0.56, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.48, 0.45, 0.40, 0.37, 0.34, 0.33, 0.33, 0.33, 0.35, 0.39, 0.51, 0.67, 0.83, 0.95, 1.04, 0.91],
+		[0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.31, 0.33, 0.35, 0.39, 0.45, 0.53, 0.64, 0.60, 0.59],
+	],
+]
+const QI_ENV_SCALE := 0.72               # 剑气对「地图环境」（实心墙 / 关着的门 / 石头等硬摆件）的判定缩放：轮廓朝前缘内侧收拢到 72%，
+                                         # 两翼/后缘明显收窄、前缘只微退；对敌人 / 虫卵 / 敌方弹体仍用完整轮廓，判定不变
+const QI_DISSIPATE_TIME := 0.28          # 撞硬材质后的消散动画时长（停在原地：贴图推进到碎散帧 + 外扩淡出，与 battlefield.gd 一致）
+const QI_AFTERGLOW_TIME := 0.50          # 消散动画结束后的残辉（月牙余辉在撞击处缓褪，与 battlefield.gd 一致）
 const HARD_FIXTURE_MATERIALS := ["metal", "stone", "bone", "wood", "crystal", "light_metal", "shield"]
 ## 手机端靠近商品后攻击键变为「购买」按钮；判定半径与地面商品图标大小匹配
 const SHOP_BUY_RADIUS := 46.0
@@ -58,6 +148,9 @@ const HIT_FLASH_DURATION := 0.36
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON, SPIDER_BASIC, SPIDER_SILK, SPIDER_ROCK, SPIDER_FIRE, SPIDER_VENOM, SPIDER_REAPER, SPIDER_COLOSSUS }
 enum Pickup { TREASURE = -4, GATE = -3, CHEST = -2, REST = -1 }
+## 血瓶：商店专属消耗品（data/items.json 里 consumable=true），买下立刻回复 1 点生命，不占道具栏、不进宝箱/奇遇奖励池
+const BLOOD_VIAL := "blood_vial"
+const BLOOD_VIAL_HEAL := 1.0
 # 隐身烟雾宝物 id（data/treasures.json）
 const TREASURE_SMOKE := "invisibility_smoke"
 # 并列宝物（主动）：按 N 激活 10 秒；在主角所在位置生成幻影，按主角 0.5 秒前的移动与攻击行动，造成 20% 伤害
@@ -75,6 +168,8 @@ const ATTACK_TOKEN_RANGED := "ranged"
 const ATTACK_TOKEN_START_MELEE := 2
 const ATTACK_TOKEN_START_RANGED := 1
 const ATTACK_TOKEN_ROOM_STEP := 5
+const ATTACK_TOKEN_REST_TIME := 1.5   ## 攻击结束后令牌休眠秒数：期间仍算占用（不再立刻发放），且刚出手的怪也不能马上再拿
+const ATTACK_TOKEN_YIELD_TIME := 0.06 ## 休眠刚结束的一小会儿先让位给别的等待者，避免排序靠前的怪每次都抢先拿回令牌
 
 class Player:
 	var pos := Dungeon.START
@@ -437,6 +532,7 @@ class Enemy:
 	var attack_time := 0.0
 	var attack_token_kind := ""      ## 正在占用的攻击令牌类型（melee/ranged）；空表示未持有
 	var token_hold := 0.0            ## 瞬发型攻击（接触/施法/齐射）占用令牌的剩余秒数
+	var token_yield := 0.0           ## 休眠刚结束的短暂让位（先让别人拿，没人要自己再拿）
 	var pounce_time := 2.6
 	var slam_time := 0.0
 	var pounce_stuck := false
@@ -608,7 +704,9 @@ class Shot:
 	var shooter := ""                ## 哪种蜘蛛吐的（怪物 id），空的是普通弹
 	var attack := 0                  ## 它的第几招
 	var age := 0.0
-	var dissipate := 0.0             ## 撞上硬材质后的剩余消散时间（>0 时停在原地淡出，不再飞行/结算）
+	var dissipate := 0.0             ## 撞上硬材质后的剩余消散动画时间（>0：停在原地碎散淡出，不再飞行/结算）
+	var afterglow := 0.0             ## 消散结束后的残辉剩余时间（>0：只剩撞击处的月牙余辉，不再飞行/结算）
+	var qi_di := -1                  ## 剑气八向贴图档位 0..7（E/SE/S/...顺时针，屏幕罗盘）；-1 = 旧存档按速度角推算
 
 	func to_save_dict(enemy_list: Array[Enemy], egg_list: Array[Dungeon.Egg]) -> Dictionary:
 		var hit_idx: Array[int] = []
@@ -628,6 +726,8 @@ class Shot:
 			"hit_stopped": hit_stopped,
 			"pos": [pos.x, pos.y],
 			"dissipate": dissipate,
+			"afterglow": afterglow,
+			"qi_di": qi_di,
 			"velocity": [velocity.x, velocity.y],
 			"life": life,
 			"max_life": max_life,
@@ -647,6 +747,8 @@ class Shot:
 		shot.breath_done = bool(data.get("breath_done", false))
 		shot.hit_stopped = bool(data.get("hit_stopped", false))
 		shot.dissipate = float(data.get("dissipate", 0.0))
+		shot.afterglow = float(data.get("afterglow", 0.0))
+		shot.qi_di = int(data.get("qi_di", -1))
 		var p = data.get("pos", [0.0, 0.0])
 		if typeof(p) == TYPE_ARRAY and p.size() == 2:
 			shot.pos = Vector2(float(p[0]), float(p[1]))
@@ -878,6 +980,8 @@ var banner_time := 0.0
 var room_revision := 0
 var attack_tokens_melee := ATTACK_TOKEN_START_MELEE
 var attack_tokens_ranged := ATTACK_TOKEN_START_RANGED
+## 攻击结束后正在休眠的令牌：{kind, t, owner}；休眠期间仍算占用（不再立刻发放），t 归零才回令牌池
+var attack_token_rests: Array = []
 var rooms_passed := 0
 var movement_delta := Vector2.ZERO
 var meta := Meta.new()
@@ -1495,7 +1599,9 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			_add_pickup(Pickup.CHEST, dungeon.center())
 			_set_banner("宝箱", 1.6)
 		Dungeon.Kind.SHOP:
+			# 商店刷新池：普通道具 + 血瓶（血瓶可同时刷出多瓶，买下即回血，不进宝箱二选一 / 奇遇奖励池）
 			var pool := _item_pool()
+			pool.append(Data.item_index(BLOOD_VIAL))
 			for i in 3:
 				var item: int = pool[rng.randi_range(0, pool.size() - 1)]
 				_add_pickup(item, dungeon.center() + Vector2((i - 1) * 90, -20), Data.item(item).price)
@@ -1565,6 +1671,8 @@ func _item_pool() -> Array[int]:
 		if id == "frost_talisman" and player.branch != BRANCH_DRAGON:
 			continue
 		if id == "blood_rage_charm" and player.branch != BRANCH_DEMON:
+			continue
+		if bool(items[i].get("consumable", false)):      # 消耗品（血瓶）只进商店刷新池，不进宝箱/奇遇等奖励池
 			continue
 		var req_move: int = items[i].requires_move_index
 		if req_move >= 0 and player.level < Data.move(req_move).level:
@@ -1730,8 +1838,17 @@ func _update_pickups(buy: bool) -> void:
 			_:
 				# 商品必须靠近（SHOP_BUY_RADIUS）后按确认/购买键；轻触商品不再触发购买
 				if buy and distance < SHOP_BUY_RADIUS:
+					if _is_blood_vial(item) and player.hp >= player.max_hp:
+						notice.emit(pickup.pos, "生命已满", Color("#b4a9c1"))
+						return
 					if player.coins >= pickup.price:
 						player.coins -= pickup.price
+						if _is_blood_vial(item):
+							player.hp = minf(player.max_hp, player.hp + BLOOD_VIAL_HEAL)
+							pickups.remove_at(i)
+							save_crash_snapshot()
+							notice.emit(pickup.pos, "回复 1 点生命", Color.PALE_GREEN)
+							return
 						apply_item(item)
 						pickups.remove_at(i)
 						save_crash_snapshot()
@@ -1739,6 +1856,10 @@ func _update_pickups(buy: bool) -> void:
 					else:
 						notice.emit(pickup.pos, "金币不足", Color("#d97683"))
 					return
+
+func _is_blood_vial(item: int) -> bool:
+	return item >= 0 and item < Data.items().size() and str(Data.item(item).id) == BLOOD_VIAL
+
 
 func apply_item(item: int) -> void:
 	player.inventory.append(item)
@@ -1887,7 +2008,7 @@ func _try_use_smoke(aim_point: Vector2) -> bool:
 ## f13 下砸瞬间：主角立刻变为 20% 透明度并无敌 5 秒；动作到此结束，无收招硬直。
 func _trigger_smoke_impact() -> void:
 	player.stealth_time = stealth_duration()
-	var fwd := Vector2.from_angle(player.smoke_angle)
+	var fwd := Vector2.from_angle(_fan_angle(player.pos, player.smoke_angle))
 	smoke_fx_time = 0.0
 	smoke_fx_pos = player.pos + fwd * 27.0 + Vector2(fwd.y, -fwd.x) * 6.0
 	smoke_fx_dir = fwd
@@ -1936,6 +2057,8 @@ func nearby_shop_pickup() -> Dictionary:
 	for pickup: Dictionary in dungeon.rooms[dungeon.index].pickups:
 		if int(pickup.item) < 0 and int(pickup.item) != Pickup.TREASURE:
 			continue
+		if int(pickup.item) >= 0 and _is_blood_vial(int(pickup.item)) and player.hp >= player.max_hp:
+			continue                                        # 满血时血瓶不弹购买键/提示
 		if int(pickup.item) == Pickup.TREASURE \
 				and has_treasure(str(Data.treasure(int(pickup.get("treasure", 0))).id)):
 			# 已永久拥有的宝物不再作为可购买商品（手机端也不弹「购买」键）
@@ -1984,7 +2107,8 @@ func _reset_phantom_state() -> void:
 func _in_phantom_swing(origin: Vector2, position: Vector2, radius: float, reach: float,
 		half_arc: float, arc_offset := 0.0) -> bool:
 	var offset := position - origin
-	var center: float = phantom_swing.angle + deg_to_rad(arc_offset)
+	# phantom_swing.angle 是屏幕系罗盘角，扇弧判定在世界坐标里做，先换算成世界方向
+	var center: float = _fan_angle(origin, phantom_swing.angle + deg_to_rad(arc_offset))
 	return offset.length_squared() <= pow(reach + radius, 2) and \
 		absf(angle_difference(center, offset.angle())) <= half_arc + 0.12
 
@@ -2036,10 +2160,44 @@ func _phantom_snapshot_at(t: float) -> Dictionary:
 
 ## 扇形补偿（v4）：把屏幕瞄准角 aim 换算为世界发射角（交给 battlefield.fan_world_dir）；
 ## 没有 HD-2D 洞窟 / 未注入 battlefield 时保持原角度。速度大小、寿命、伤害、宽度、命中判定都不变。
+## v2.00 约定：玩家/招式的 angle 一律是「屏幕系罗盘角」（鼠标按屏幕方向、键盘/触屏按输入方向、朝向贴图 8 向），
+## 只有真正进世界几何的地方（剑气飞行、近战扇弧、追击）才经这里换算成世界方向。
 func _fan_angle(origin: Vector2, aim: float) -> float:
 	if battlefield != null:
 		return battlefield.fan_world_dir(origin, aim).angle()
 	return aim
+
+## 世界点 target 相对 origin 在屏幕上的方向（屏幕系罗盘角），与 _fan_angle 互为逆（追击锁定时用）
+func _screen_angle(origin: Vector2, target: Vector2) -> float:
+	if battlefield != null:
+		return battlefield.screen_angle_to(origin, target)
+	var d := target - origin
+	return d.angle() if d.length_squared() > 1e-8 else 0.0
+
+## 世界位移向量 dir（如 dash_dir / blink_dir，闪避与影袭按世界坐标位移）在当前主角位置处的屏幕方位角（屏幕系罗盘角）。
+## 凡是要把这个世界向量拿去当「朝向 / 瞄准角 / 镜头方位」用的地方都走这里，别直接 dir.angle()。
+func _world_dir_screen_angle(dir: Vector2) -> float:
+	return _screen_angle(player.pos, player.pos + dir)
+
+## 剑气出波：贴图只有 8 个朝向，月牙必须沿贴图自身轴线飞（否则「月牙朝东、轨迹斜 20°」看起来就是偏移）。
+## 先把屏幕瞄准角吸到最近的 45° 档位，再扇角补偿成世界发射方向；返回 {di, angle(屏幕), wdir(世界单位向量)}。
+func _qi_launch(origin: Vector2, aim_screen: float) -> Dictionary:
+	var di := qi_octant(aim_screen)
+	var s := float(di) * PI * 0.25
+	return {"di": di, "angle": s, "wdir": Vector2.from_angle(_fan_angle(origin, s))}
+
+## 主角当前面朝的方向（屏幕系 8 向档位角，与画面上的朝向贴图一致）：蓄力看 aim，出招看招式朝向，
+## 闪避看冲刺方向，其余看最后一次移动方向。手机端普攻/蓄力就按这个方向出招。
+func facing_angle() -> float:
+	if player.charging:
+		return qi_octant_angle(player.aim)
+	if swing.active:
+		return qi_octant_angle(swing.angle)
+	if player.dash_time > 0.0 and player.dash_dir.length() > 0.1:
+		return qi_octant_angle(_world_dir_screen_angle(player.dash_dir))
+	if player.move_dir.length() > 0.1:
+		return qi_octant_angle(player.move_dir.angle())
+	return qi_octant_angle(player.aim)
 
 
 func _spawn_phantom_wave(snap: Dictionary, origin: Vector2) -> void:
@@ -2057,28 +2215,33 @@ func _spawn_phantom_wave(snap: Dictionary, origin: Vector2) -> void:
 		var dmg: float = float(Data.move(wave_move).damage) * float(snap.damage_mult) * (CHARGE_DAMAGE if charged else 1.15) * PHANTOM_DAMAGE_SCALE
 		if rng.randf() < float(snap.crit):
 			dmg *= 2.0
-		var wdir := Vector2.from_angle(_fan_angle(origin, angle))
+		var launch := _qi_launch(origin, angle)
+		var wdir: Vector2 = launch.wdir
 		var wave := _make_shot(origin + wdir * 28.0, wdir.angle(), 580.0, dmg, color, 1.15)
 		wave.width = width
 		wave.charged = charged
 		wave.pierce = branch == BRANCH_DRAGON
+		wave.qi_di = int(launch.di)
 		waves.append(wave)
 		if bool(snap.dragon_dual):
 			var second := _make_shot(origin + wdir * 72.0, wdir.angle(), 600.0, dmg * 0.92, color, 1.15)
 			second.width = base_width
 			second.charged = charged
 			second.pierce = true
+			second.qi_di = int(launch.di)
 			waves.append(second)
 	else:
 		var move: Dictionary = move_data(phantom_swing.move)
 		var width_factor := 0.55 if phantom_swing.move == 0 else 0.75
 		var damage_factor := 0.50 if phantom_swing.move == 0 else 0.60
-		var wdir := Vector2.from_angle(_fan_angle(origin, angle))
+		var launch := _qi_launch(origin, angle)
+		var wdir: Vector2 = launch.wdir
 		var wave := _make_shot(origin + wdir * 28.0, wdir.angle(), 540.0,
 			float(move.damage) * float(snap.damage_mult) * damage_factor * PHANTOM_DAMAGE_SCALE, color, 1.15)
 		wave.width = float(snap.wave_width) * width_factor
 		wave.charged = false
 		wave.pierce = true
+		wave.qi_di = int(launch.di)
 		waves.append(wave)
 	hero_action.emit("wave_cast", true)
 	if phantom_debug_log:
@@ -2206,7 +2369,7 @@ func _apply_phantom_snapshot(snap: Dictionary) -> void:
 				continue
 			var hitzone: Dictionary = {}
 			if ReaperAi.has_hitzones(enemy):
-				hitzone = ReaperAi.hit_in_arc(enemy, origin, phantom_swing.angle, reach, half_arc, arc_offset)
+				hitzone = ReaperAi.hit_in_arc(enemy, origin, _fan_angle(origin, phantom_swing.angle + deg_to_rad(arc_offset)), reach, half_arc, 0.0)
 				if hitzone.is_empty():
 					continue
 			elif not _in_phantom_swing(origin, enemy.pos, _hurt_radius(enemy), reach, half_arc, arc_offset):
@@ -2313,7 +2476,7 @@ func start_swing(move: int) -> void:
 	if demon_finisher and player.buff_time > 0.0:
 		pursuit_target = _acquire_demon_pursuit_target()
 		if pursuit_target != null:
-			swing.angle = (pursuit_target.pos - player.pos).angle()
+			swing.angle = _screen_angle(player.pos, pursuit_target.pos)
 			player.aim = swing.angle
 	# 记录当前面向（与画面朝向一致），键盘出刀时“朝面前方向”据此判定
 	player.move_dir = Vector2.from_angle(swing.angle)
@@ -2348,7 +2511,7 @@ func _acquire_demon_pursuit_target() -> Enemy:
 		var dist: float = offset.length()
 		if dist <= 0.001 or dist > DEMON_PURSUIT_RANGE:
 			continue
-		if absf(angle_difference(swing.angle, offset.angle())) > half_arc:
+		if absf(angle_difference(_fan_angle(player.pos, swing.angle), offset.angle())) > half_arc:
 			continue
 		var gap: float = dist - _hurt_radius(enemy)
 		if gap < best_gap:
@@ -2359,7 +2522,8 @@ func _acquire_demon_pursuit_target() -> Enemy:
 
 func _in_swing(position: Vector2, radius: float, reach: float, half_arc: float, arc_offset := 0.0) -> bool:
 	var offset := position - player.pos
-	var center: float = swing.angle + deg_to_rad(arc_offset)
+	# swing.angle 是屏幕系罗盘角；近战扇弧判定在世界坐标里做，经扇角补偿换算成世界方向
+	var center: float = _fan_angle(player.pos, swing.angle + deg_to_rad(arc_offset))
 	return offset.length_squared() <= pow(reach + radius, 2) and \
 		absf(angle_difference(center, offset.angle())) <= half_arc + 0.12
 
@@ -2389,7 +2553,7 @@ func update_swing(dt: float) -> void:
 				continue
 			var hitzone: Dictionary = {}
 			if ReaperAi.has_hitzones(enemy):
-				hitzone = ReaperAi.hit_in_arc(enemy, player.pos, swing.angle, reach, half_arc, arc_offset)
+				hitzone = ReaperAi.hit_in_arc(enemy, player.pos, _fan_angle(player.pos, swing.angle + deg_to_rad(arc_offset)), reach, half_arc, 0.0)
 				if hitzone.is_empty():
 					continue
 			elif not _in_swing(enemy.pos, _hurt_radius(enemy), reach, half_arc, arc_offset):
@@ -2416,7 +2580,7 @@ func update_swing(dt: float) -> void:
 				var dir: Vector2 = to_target / target_dist
 				var step_p: float = minf(DEMON_PURSUIT_SPEED * dt, target_dist - stop_dist)
 				player.pos = _move_player(dir * step_p)
-			swing.angle = (pursuit_target.pos - player.pos).angle()
+			swing.angle = _screen_angle(player.pos, pursuit_target.pos)
 			player.aim = swing.angle
 			player.move_dir = Vector2.from_angle(swing.angle)
 	elif progress < 0.55:
@@ -2424,7 +2588,7 @@ func update_swing(dt: float) -> void:
 		var in_place_wave: bool = swing.move == wave_move and swing.charged
 		if not in_place_wave:
 			var step: float = move.lunge * sin(PI * progress / 0.55) * dt
-			player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2.from_angle(swing.angle) * step)
+			player.pos = dungeon.move_circle(player.pos, PLAYER_RADIUS, Vector2.from_angle(_fan_angle(player.pos, swing.angle)) * step)
 	var dragon: bool = player.branch == BRANCH_DRAGON
 	# 魔族普攻不放剑气；龙族保留全普攻剑气，凡刃保留第三下剑气
 	var wave_finisher: bool = swing.move == wave_move and player.branch != BRANCH_DEMON and not swing.boost
@@ -2446,13 +2610,15 @@ func update_swing(dt: float) -> void:
 			var damage: float = Data.move(wave_move).damage * _damage_multiplier() * (CHARGE_DAMAGE if swing.charged else 1.15)
 			if rng.randf() < player.crit:
 				damage *= 2.0
-			var wdir := Vector2.from_angle(_fan_angle(player.pos, angle))
+			var launch := _qi_launch(player.pos, angle)
+			var wdir: Vector2 = launch.wdir
 			var wave := _make_shot(player.pos + wdir * 28.0,
 				wdir.angle(), 580.0, damage, wave_color(), 1.15)
 			wave.width = width
 			wave.charged = swing.charged
 			# 龙族的剑气连墙都能穿过去
 			wave.pierce = dragon
+			wave.qi_di = int(launch.di)
 			waves.append(wave)
 			if dragon_dual:
 				# 十五级后每一发后面都跟一发更宽的
@@ -2461,17 +2627,20 @@ func update_swing(dt: float) -> void:
 				second.width = base_width
 				second.charged = swing.charged
 				second.pierce = true
+				second.qi_di = int(launch.di)
 				waves.append(second)
 		else:
 			# 龙族所有普攻都带剑气：前两式按各自规格放出小剑气
 			var width_factor := 0.55 if swing.move == 0 else 0.75
 			var damage_factor := 0.50 if swing.move == 0 else 0.60
-			var wdir := Vector2.from_angle(_fan_angle(player.pos, angle))
+			var launch := _qi_launch(player.pos, angle)
+			var wdir: Vector2 = launch.wdir
 			var wave := _make_shot(player.pos + wdir * 28.0,
 				wdir.angle(), 540.0, move.damage * _damage_multiplier() * damage_factor, wave_color(), 1.15)
 			wave.width = player.wave_width * width_factor
 			wave.charged = false
 			wave.pierce = true
+			wave.qi_di = int(launch.di)
 			waves.append(wave)
 	if progress >= 1.0:
 		swing.active = false
@@ -2559,7 +2728,8 @@ func _on_dash_end() -> void:
 	if player.branch == BRANCH_DRAGON:
 		# 龙族：闪避收尾甩剑气要靠局外「御风」解锁；用来取消出招/蓄力的闪避不再自动甩剑气，保证取消后能正常移动
 		if meta.level_of("D3") > 0 and not canceled_attack:
-			player.aim = player.dash_dir.angle()
+			# dash_dir 是世界位移向量，写回屏幕系瞄准角前先反投影（_qi_launch 会再吸附 45° 档并 fan 换算）
+			player.aim = _world_dir_screen_angle(player.dash_dir)
 			start_swing(Data.move_index("wave"))
 			swing.charged = true
 	elif player.branch == BRANCH_DEMON:
@@ -2576,8 +2746,10 @@ func _blink_strike() -> void:
 	var far_blink: bool = player.level >= 15 and meta.level_of("M4") > 0
 	var reach: float = 96.0 * (1.5 if far_blink else 1.0)
 	var from := player.pos
+	# move_dir 是屏幕朝向向量：世界位移 blink_dir 先按起点反投影成屏幕方向，再写入
+	var screen_dir := _world_dir_screen_angle(player.blink_dir)
 	player.pos = _move_player(player.blink_dir * reach)
-	player.move_dir = player.blink_dir
+	player.move_dir = Vector2.from_angle(screen_dir)
 	var to := player.pos
 	player.blink_trail.assign([from, to])
 	hero_action.emit("blink_strike", false)
@@ -2662,9 +2834,11 @@ func _start_dash(movement: Vector2) -> void:
 	player.dash_cancel = _cancel_attack_for_dodge()
 	var direction := movement
 	if direction.length() < 0.25:
-		direction = Vector2.from_angle(player.aim)
+		# player.aim 是屏幕系罗盘角，dash_dir 要的是世界位移方向：无方向输入时经扇角补偿换算，别把屏幕角直接当世界角
+		direction = Vector2.from_angle(_fan_angle(player.pos, player.aim))
 	player.dash_dir = direction.normalized()
-	player.move_dir = player.dash_dir
+	# dash_dir 是世界位移向量；move_dir 是屏幕朝向向量（朝向贴图 / facing_angle / 并列幻影 facing 都读它）
+	player.move_dir = Vector2.from_angle(_world_dir_screen_angle(player.dash_dir))
 	player.dash_origin = player.pos
 	player.dash_time = DASH_DURATION
 	player.dash_cooldown = DASH_COOLDOWN
@@ -2899,26 +3073,82 @@ func _wave_metrics(wave: Shot, pos_override: Variant = null) -> Dictionary:
 	}
 
 
-func _wave_polygon(metrics: Dictionary) -> PackedVector2Array:
-	# 新月形刀弧的闭合轮廓：外弧半径 R、内弧 R - 厚度×收尖系数，和主刀弧的可见范围一致
-	var outer := PackedVector2Array()
-	var inner := PackedVector2Array()
-	var angle: float = metrics.angle
-	var radius: float = metrics.radius
-	var span: float = metrics.span
-	var thickness: float = metrics.thickness
+## 剑气当前帧：与 battlefield._qi_wave_state 同一套 30fps tick 定帧（绘制/判定同一帧）
+static func qi_frame_at(elapsed: float) -> int:
+	var ticks := elapsed * 30.0
+	var frame := 0
+	for i in QI_FRAME_TICKS.size():
+		if ticks >= float(QI_FRAME_TICKS[i]):
+			ticks -= float(QI_FRAME_TICKS[i])
+			frame = i + 1
+	return clampi(frame, 0, 7)
+
+
+static var _qi_outline_cache := {}
+
+## 屏幕系 8 向罗盘档位（0=E，顺时针每 45° 一档，与图集/朝向贴图一致）
+static func qi_octant(angle: float) -> int:
+	return posmod(roundi(angle / (PI * 0.25)), 8)
+
+static func qi_octant_angle(angle: float) -> float:
+	return float(qi_octant(angle)) * PI * 0.25
+
+## 第 di 向（0=E,SE,S,...）第 frame 帧的月牙可见轮廓（单位 R，相对贴图格中心，贴图格/屏幕坐标 x 右 y 下）
+## 36 个 10° 档的星形闭合多边形，逐方向逐帧实测（tools/qi_outline_table.py）：各向在 24° 俯角下形状不同
+static func qi_outline(di: int, frame: int) -> PackedVector2Array:
+	di = posmod(di, 8)
+	frame = clampi(frame, 0, 7)
+	var key := di * 8 + frame
+	if _qi_outline_cache.has(key):
+		return _qi_outline_cache[key]
+	var radii: Array = QI_OUTLINE_DIRS[di][frame]
+	var pts := PackedVector2Array()
+	for k in radii.size():
+		pts.append(Vector2.from_angle(deg_to_rad(float(k) * 10.0)) * float(radii[k]))
+	_qi_outline_cache[key] = pts
+	return pts
+
+
+func _wave_frame(wave: Shot) -> int:
+	return qi_frame_at(clampf(wave.max_life - wave.life, 0.0, wave.max_life))
+
+
+## 剑气贴图档位：出波时按屏幕罗盘 8 向档位锁定（_qi_launch 写入 wave.qi_di），
+## 老存档没有该字段时退回按速度角（无透视时等价）四舍五入
+func _wave_di(wave: Shot) -> int:
+	if wave.qi_di >= 0:
+		return wave.qi_di
+	return qi_octant(wave.velocity.angle())
+
+
+## 剑气轮廓 → 世界坐标多边形：贴图是画在屏幕上的（格子中心 = to_screen(center)，大小按 near(wave.pos) 缩放），
+## 所以把贴图格坐标里的轮廓逐点 get 到屏幕、再用 to_map 反投影回地面：看到哪里打到哪里。
+## 没有 HD-2D 洞窟（非蛛巢 / 无头测试）时屏幕=世界，直接 center + 轮廓*R。
+## shrink < 1（只用于地图环境）：轮廓朝「该方向该帧实测前缘点」收拢——两翼与后缘收窄，前缘点保持原位；
+## 因为前缘点就是该 (di, frame) 沿飞行轴的最远点，收拢后任何一个点都不会比原轮廓更靠前（S/N 压扁方向也不会反而前伸）。
+func _wave_polygon(metrics: Dictionary, frame: int, di: int, wave_pos: Vector2, shrink := 1.0) -> PackedVector2Array:
 	var center: Vector2 = metrics.center
-	for i in range(WAVE_ARC_STEPS + 1):
-		var k := float(i) / float(WAVE_ARC_STEPS)
-		var theta := -span + 2.0 * span * k
-		var taper := sin(PI * k)
-		var axis := Vector2.from_angle(angle + theta)
-		outer.append(center + axis * radius)
-		inner.append(center + axis * (radius - thickness * taper))
+	var radius: float = metrics.radius
 	var poly := PackedVector2Array()
-	poly.append_array(outer)
-	for i in range(WAVE_ARC_STEPS - 1, 0, -1):
-		poly.append(inner[i])
+	var outline := qi_outline(di, frame)
+	var pivot := Vector2.ZERO
+	if shrink < 1.0:
+		var d := Vector2.from_angle(float(di) * PI * 0.25)
+		var front := -INF
+		for p: Vector2 in outline:
+			front = maxf(front, p.dot(d))
+		pivot = d * front
+	var bf = battlefield
+	if bf != null and bf.cavern != null:
+		var k: float = bf._near(wave_pos)
+		var s0: Vector2 = bf.to_screen(center)
+		for p: Vector2 in outline:
+			var q: Vector2 = p if shrink >= 1.0 else pivot + (p - pivot) * shrink
+			poly.append(bf.to_map(s0 + q * (radius * k)))
+	else:
+		for p: Vector2 in outline:
+			var q: Vector2 = p if shrink >= 1.0 else pivot + (p - pivot) * shrink
+			poly.append(center + q * radius)
 	return poly
 
 
@@ -2943,46 +3173,69 @@ func _arc_polygon_touches_circle(poly: PackedVector2Array, point: Vector2, circl
 	return false
 
 
-func _wave_sweep_polygons(wave: Shot, from_pos: Vector2) -> Array[PackedVector2Array]:
-	# 剑气一帧要飞 7~10 像素，按轨迹每 4 像素采样一次，避免薄刀弧从目标身上“跳过去”
+func _wave_sweep_polygons(wave: Shot, from_pos: Vector2, shrink := 1.0) -> Array[PackedVector2Array]:
+	# 剑气一帧要飞 7~10 像素，按轨迹每 4 像素采样一次，避免薄月牙从目标身上“跳过去”
+	# shrink < 1 只给地图环境（墙 / 硬摆件）用：判定轮廓绕弧心缩小；打怪 / 虫卵 / 弹体传 1.0 不缩
 	var polys: Array[PackedVector2Array] = []
+	var frame := _wave_frame(wave)
+	var di := _wave_di(wave)
 	var travel := from_pos.distance_to(wave.pos)
 	var samples := clampi(ceili(travel / 4.0), 1, 8)
 	for s in range(0, samples + 1):
 		var sample_pos := from_pos.lerp(wave.pos, float(s) / float(samples))
 		var metrics := _wave_metrics(wave, sample_pos)
 		if not metrics.is_empty():
-			polys.append(_wave_polygon(metrics))
+			polys.append(_wave_polygon(metrics, frame, di, sample_pos, shrink))
 	return polys
 
 
-## 刀弧碰到实心墙 / 关着的门：返回接触点（弧上最先碰到的点），没碰到返回 Vector2.INF。
-## 按贴图亮核的实际轮廓（判定半径 × 1.30）沿这一 tick 的轨迹扫：看起来撞上墙的那一帧就消散，不会插进岩壁里
+## 月牙可见轮廓（当前帧，贴图实测）碰到实心墙 / 关着的门：返回接触点，没碰到返回 Vector2.INF。
+## 沿这一 tick 的轨迹扫，多边形与墙格矩形做精确相交：看起来撞上墙的那一帧就消散，不会插进岩壁里；
+## 也不再用比贴图宽一倍多的估算扇环，贴墙 / 走廊放剑气不会隔着空气“撞地图”。
 func _wave_wall_contact(wave: Shot, from_pos: Vector2) -> Vector2:
+	var frame := _wave_frame(wave)
+	var di := _wave_di(wave)
 	var travel := from_pos.distance_to(wave.pos)
 	var samples := clampi(ceili(travel / 4.0), 1, 8)
+	var tile := float(Dungeon.TILE_SIZE)
 	for s in range(samples, -1, -1):
 		var at := from_pos.lerp(wave.pos, float(s) / float(samples))
 		var m := _wave_metrics(wave, at)
 		if m.is_empty():
 			continue
-		var center: Vector2 = m.center
-		var radius: float = m.radius
-		var span: float = m.span
-		var ang: float = m.angle
-		var thickness: float = m.thickness
-		var radii: Array[float] = [radius * WAVE_HARD_RADIUS_SCALE,
-			radius * (1.0 + (WAVE_HARD_RADIUS_SCALE - 1.0) * 0.5), radius, maxf(radius - thickness, 4.0)]
-		for rr: float in radii:
-			for i in 17:
-				var axis := Vector2.from_angle(ang - span + 2.0 * span * float(i) / 16.0)
-				var pt: Vector2 = center + axis * rr
-				if dungeon.solid(dungeon.cell_at(pt)):
-					return pt
+		var poly := _wave_polygon(m, frame, di, at, QI_ENV_SCALE)
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for p: Vector2 in poly:
+			lo = lo.min(p)
+			hi = hi.max(p)
+		var c0 := dungeon.cell_at(lo)
+		var c1 := dungeon.cell_at(hi)
+		var cell_rect := PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
+		for cy in range(c0.y, c1.y + 1):
+			for cx in range(c0.x, c1.x + 1):
+				var cell := Vector2i(cx, cy)
+				if not dungeon.solid(cell):
+					continue
+				var origin := Dungeon.ORIGIN + Vector2(cx, cy) * tile
+				cell_rect[0] = origin
+				cell_rect[1] = origin + Vector2(tile, 0.0)
+				cell_rect[2] = origin + Vector2(tile, tile)
+				cell_rect[3] = origin + Vector2(0.0, tile)
+				var overlap := Geometry2D.intersect_polygons(poly, cell_rect)
+				if overlap.is_empty():
+					continue
+				var q: PackedVector2Array = overlap[0]
+				if q.is_empty():
+					return cell_rect[2] * 0.5
+				var sum := Vector2.ZERO
+				for p: Vector2 in q:
+					sum += p
+				return sum / float(q.size())
 	return Vector2.INF
 
 
-## 刀弧扫过的硬质摆件（armored 材质：石 / 金属 / 晶体 / 骨 / 木 等）：撞上同样立即消散
+## 刀弧扫过的硬质摆件（armored 材质：石 / 金属 / 晶体 / 骨 / 木 等）：撞上同样进入消散（龙族穿透剑气除外）
 func _wave_hard_fixture(wave: Shot, sweep: Array) -> bool:
 	for f: Dungeon.Fixture in dungeon.fixtures:
 		if f.broken or f in wave.fixture_hits:
@@ -2998,11 +3251,17 @@ func _wave_hard_fixture(wave: Shot, sweep: Array) -> bool:
 func update_waves(dt: float) -> void:
 	for i in range(waves.size() - 1, -1, -1):
 		var wave := waves[i]
-		# 撞上硬材质后的消散：停在原地极短淡出，不再飞行、不再结算任何命中
+		# 残辉：消散动画结束后只剩撞击处的月牙余辉，不再飞行、不再结算任何命中
+		if wave.afterglow > 0.0:
+			wave.afterglow = maxf(0.0, wave.afterglow - dt)
+			if wave.afterglow <= 0.0:
+				waves.remove_at(i)
+			continue
+		# 撞上硬材质后的消散动画：停在原地碎散淡出（贴图推进到碎散帧 + 外扩渐隐），不再飞行、不再结算任何命中
 		if wave.dissipate > 0.0:
 			wave.dissipate = maxf(0.0, wave.dissipate - dt)
 			if wave.dissipate <= 0.0:
-				waves.remove_at(i)
+				wave.afterglow = QI_AFTERGLOW_TIME
 			continue
 		var heading := wave.velocity.normalized()
 		var prev_pos := wave.pos
@@ -3014,7 +3273,7 @@ func update_waves(dt: float) -> void:
 		if wave.life <= 0.0:
 			waves.remove_at(i)                                  # 飞满时长：末段走原来的 life/0.32 渐隐
 			continue
-		# 硬材质碰撞：刀弧的实际轮廓（贴图亮核外扩到 1.3R）碰到实心墙 / 关着的门 → 立即消散（龙族穿透剑气除外）
+		# 硬材质碰撞：月牙的可见轮廓（贴图实测，随当前帧变化）碰到实心墙 / 关着的门 → 进入消散（龙族穿透剑气除外）
 		if not wave.pierce:
 			var contact := _wave_wall_contact(wave, prev_pos)
 			if contact != Vector2.INF:
@@ -3068,10 +3327,12 @@ func update_waves(dt: float) -> void:
 				continue
 			wave.egg_hits.append(egg)
 			_damage_egg(egg, heading)
-		# 刀弧碰到硬质摆件（石 / 金属 / 晶体 / 骨 / 木）：这一下照样结算到摆件上，然后剑气立即消散
-		var hard_fixture: bool = not wave.pierce and _wave_hard_fixture(wave, sweep)
+		# 月牙碰到硬质摆件（石 / 金属 / 晶体 / 骨 / 木）：这一下照样结算到摆件上，然后剑气进入消散
+		# 环境判定用缩小后的轮廓（QI_ENV_SCALE），比贴图视觉边缘更晚才撞上；对怪仍用上面的完整 sweep
+		var env_sweep := _wave_sweep_polygons(wave, prev_pos, QI_ENV_SCALE)
+		var hard_fixture: bool = not wave.pierce and _wave_hard_fixture(wave, env_sweep)
 		_strike_fixtures(func(at: Vector2, radius: float) -> bool:
-			for poly in sweep:
+			for poly in env_sweep:
 				if _arc_polygon_touches_circle(poly, at, radius):
 					return true
 			return false, wave.fixture_hits, wave.pos - heading * 60.0)
@@ -3366,6 +3627,9 @@ func attack_token_limit(kind: String) -> int:
 
 func attack_tokens_in_use(kind: String) -> int:
 	var used := 0
+	for rest in attack_token_rests:                 # 休眠中的令牌仍算占用：不会立刻重新发给别的怪
+		if str(rest.kind) == kind:
+			used += 1
 	for enemy in enemies:
 		if enemy.hp > 0.0 and enemy.attack_token_kind == kind:
 			used += 1
@@ -3378,6 +3642,8 @@ func attack_token_available(kind: String) -> bool:
 func try_acquire_attack_token(enemy: Enemy, kind: String) -> bool:
 	if kind != ATTACK_TOKEN_MELEE and kind != ATTACK_TOKEN_RANGED:
 		return false
+	if enemy.token_yield > 0.0:                # 休眠刚结束的让位期：先让别人拿
+		return false
 	if enemy.attack_token_kind == kind:
 		return true
 	if enemy.attack_token_kind != "" or not attack_token_available(kind):
@@ -3386,9 +3652,21 @@ func try_acquire_attack_token(enemy: Enemy, kind: String) -> bool:
 	enemy.token_hold = 0.0
 	return true
 
-func release_attack_token(enemy: Enemy) -> void:
+## 立即清掉令牌占用（敌人死亡等不再参与令牌轮转的情况）
+func _free_attack_token(enemy: Enemy) -> void:
 	enemy.attack_token_kind = ""
 	enemy.token_hold = 0.0
+	enemy.token_yield = 0.0
+
+## 攻击结束：令牌不立刻归还，而是进入 ATTACK_TOKEN_REST_TIME（1.5s）休眠；
+## 休眠期间仍计入占用（不会马上重新发放给别的怪），到期才回到令牌池
+func release_attack_token(enemy: Enemy) -> void:
+	if enemy.attack_token_kind == "":
+		return
+	attack_token_rests.append({"kind": enemy.attack_token_kind, "t": ATTACK_TOKEN_REST_TIME, "owner": enemy})
+	enemy.attack_token_kind = ""
+	enemy.token_hold = 0.0
+	enemy.token_yield = 0.0
 
 ## 招式分类：蜘蛛按当前招有没有 shot 区分吐丝（远程）和咬/扑/砸/喷火（近战）
 func attack_kind_for(enemy: Enemy, attack_index := -1) -> String:
@@ -3408,6 +3686,7 @@ func _reset_attack_token_rules() -> void:
 	attack_tokens_melee = ATTACK_TOKEN_START_MELEE
 	attack_tokens_ranged = ATTACK_TOKEN_START_RANGED
 	rooms_passed = 0
+	attack_token_rests.clear()
 
 ## 首次踏入一间房记一次；每满 5 间总令牌 +1，随机分给近战或远程
 func _count_passed_room() -> void:
@@ -3503,6 +3782,15 @@ func update_enemies(dt: float) -> void:
 	var wake_distance := float(_cavern().get("wake_distance", INF))
 	if player.held and not enemies.any(ReaperAi.holding):
 		player.held = false
+	# 令牌休眠计时（池级，与具体敌人无关）；到期后原持有者短暂让位，先给别的等待者拿
+	for i in range(attack_token_rests.size() - 1, -1, -1):
+		var rest: Dictionary = attack_token_rests[i]
+		rest.t = float(rest.t) - dt
+		if float(rest.t) <= 0.0:
+			var owner = rest.get("owner")
+			if owner != null and is_instance_valid(owner):
+				owner.token_yield = ATTACK_TOKEN_YIELD_TIME
+			attack_token_rests.remove_at(i)
 	for enemy in enemies:
 		enemy.hurt = maxf(0.0, enemy.hurt - dt)
 		enemy.block_flash = maxf(0.0, enemy.block_flash - dt)
@@ -3513,12 +3801,14 @@ func update_enemies(dt: float) -> void:
 				enemy.guard_broken = false
 		enemy.attack_time = maxf(0.0, enemy.attack_time - dt)
 		enemy.slam_time = maxf(0.0, enemy.slam_time - dt)
+		if enemy.token_yield > 0.0:
+			enemy.token_yield -= dt
 		if enemy.token_hold > 0.0:
 			enemy.token_hold -= dt
 			if enemy.token_hold <= 0.0:
 				release_attack_token(enemy)
 		if enemy.hp <= 0.0:
-			release_attack_token(enemy)
+			_free_attack_token(enemy)
 			var def := Data.enemy(enemy.type)
 			if def.has("split_spawn_index") and not enemy.split:
 				enemy.split = true

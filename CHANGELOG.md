@@ -1,5 +1,19 @@
 # 开发记录
 
+## 2026-12-29 合并 origin/master（v2.02）到 feature/spiders2d-and-audio
+
+- **合并冲突**：仅 `Godot/spiders2d/reaper_troop.gd` 与 `CHANGELOG.md` 有文本冲突。
+  - `Godot/spiders2d/reaper_troop.gd`：`draw_enemy()` 同时保留本地负岳蛛分部位/洞口裁切绘制与远端高物遮挡挖空（`SpiderArt.pack_alpha`）；`draw_xray()` 补齐负岳蛛分支（遁地时跳过，探头时按同一洞口多边形裁切）。
+  - `Godot/battlefield.gd`：`_enemy_cover_half()` 与 `_draw_enemy_xray()` 的 `enemy.ai == "reaper"` 改为 `ReaperAi.rigged(enemy)`，让负岳蛛也走统一的高物遮挡半宽和 Spine X 光剪影。
+  - `CHANGELOG.md`：保留双方全部条目（含工作区同期新增的「工程规范新增怪物画风」记录，与 `AGENTS.md` 一同提交）。
+- **验证**（Godot 4.8 headless）：`--import`、`data_system_test.gd`、`floor1_rules_test.gd`、`qi_collision_test.gd`、`attack_token_test.gd`、`migration_smoke.gd`、`spider_colossus_test.gd`（1346 项，失败 0）、`spider_combat_test.gd` 全部通过。
+- **已知**：`tests/spider_reaper_test.gd` 的随机战斗段（162 项中 1 项失败：`90 秒里没出过 grab_thrust`）因远端 v2.02 在 `dungeon.json` 第 1 层加入 `shop: 1` 后改变了 `seed=3` 的 RNG 序列；实测 `seed=3` 在 121.1s 仍正常出过 `grab_thrust`，`seed=1/2/5/6` 均正常触发，本次合并未改该测试。负岳蛛遮挡与 X 光剪影在真实洞穴灯光下的画面待有显示环境后复查。
+
+## 2026-12-29 工程规范新增怪物画风
+
+- `AGENTS.md` 新增「怪物画风」一节：以后新做或重做的怪物，都用葬刀蛛、负岳蛛现在的干净像素画法，写明色块、杂点、纹路、色板、描边和出图的要求。
+- 只改文档，没动代码和素材，没跑测试。
+
 ## 2026-12-29 主角像素不再乱跳，画面也干净了
 
 主角是 3D 模型实时转像素。原来每个点只取 4 个样本、按亮度硬分档，动作又每帧都在变，所以边界上的点来回跳，头发和围巾也全是碎点。
@@ -93,6 +107,115 @@
 - **内容**（`docs/Boss设计稿-负岳蛛.md`）：重型 Boss，一阶段全身石甲（单独血量，没有背后弱点），打碎后大僵直并露出血肉；招式为冲锋、投石、跃击震地（天花板落石），二阶段新增遁地（破土连咬、破土跃击）。
 - **动作复用**：需要 12 个动作，3 个直接用葬刀蛛的，7 个由现有动作剪辑，2 个新做；另列出可复用的规则、特效、声音，以及必须新做的部分和制作顺序。
 - **范围**：只有文档，没改代码、配置和素材；数值是按现有代码推算的起始值，没有试玩。
+
+## 2026-12-29 第一层固定商店房 + Boss 房前一间小地图预知红标 + 商店刷新池加入血瓶（v2.02，versionCode 103）
+
+- **第一层固定 1 间商店（`Godot/data/dungeon.json`）**：蛛巢深渊 `floor_rules[0].specials` 由 `{treasure:1, rest:1, event:1}` 改为 `{treasure:1, shop:1, rest:1, event:1}`；商店仍只落在岔路房（不占通往守关房的主路）。80 个种子逐个校验第 1 层恰有 1 间商店。
+- **Boss 房前一间小地图标红（`Godot/dungeon.gd`、`Godot/Main.gd`）**：新增 `Dungeon.next_boss_room()`——玩家当前房直接连着、尚未去过的 Boss 类房（正式 BOSS 房 / 守关房 / 下层之门）时返回其编号。`_draw_minimap()` 把这间房提前画出来并用红色 `#e2353f` 填充、补上通往它的连线（对应门头短线不再重复画），小地图边框同步扩展保证红格在面板内；进过 Boss 房后恢复原显示。
+- **血瓶进商店刷新池（`Godot/data/items.json`、`Godot/data_registry.gd`、`Godot/run.gd`、`Godot/battlefield.gd`、`Godot/pc_hub_ui.gd`）**：新增消耗品道具 `blood_vial`「血瓶」，8 金、立即回复 1 点生命，`consumable=true`。仅商店 3 个商品格的刷新池追加血瓶（可同时刷出多瓶），宝箱二选一 / 奇遇奖励池与图鉴奇珍 9 种不变；场景内画独立红玻璃瓶图标，靠近提示「血瓶 · 回复 1 点生命 · 8 金」。受伤时按购买键回 1 血并消耗商品；满血时不显示购买提示、不能买。商店固定 2 件不同宝物与 3 件商品数量不变。
+- **测试**：新增 `Godot/tests/floor1_rules_test.gd`（第一层固定 1 商店、商店固定 3 商品 + 2 不同宝物、血瓶可刷出、买血瓶回 1 血扣 8 金、满血不卖、Boss 房前一间可预知且进入后取消）；`data_system_test`（物品数 9→10 并校验血瓶为消耗品）、`migration_smoke`（购买测试避开满血血瓶）同步更新。回归通过：floor1_rules_test / data_system_test / treasure_smoke_test / migration_smoke / cavern_layout_test / cavern_props_test。
+- **版本**：`export_presets.cfg` 升至 `version/code=103`、`version/name="2.02"`、Windows `file_version/product_version="2.02.0.0"`。
+- **构建**：APK `冷刃回廊.apk`（132,901,610 B，md5 `762cbd1917454b8855f00eea74fc381d`，versionCode 103 / 2.02）；EXE `冷刃回廊.exe`（231,432,864 B，md5 `89e50d9a26d7e0565358c411f580f504`，需与同目录 `libspine_godot.windows.template_release.x86_64.dll` 一起使用）。
+
+## 2026-12-28 高物遮挡：怪物被挡住的部分不再画在摆件上，改为白色半透明剪影 + 剑气对地图环境的判定缩小（v2.01，versionCode 102）
+
+- **怪物高物遮挡挖空（`Godot/battlefield.gd`、`Godot/spiders2d/reaper_troop.gd`、`Godot/spiders2d/spider_troop.gd`、`Godot/skeleton_squad.gd`）**：此前只有小蜘蛛按高物层 `cover_tex` 挖空，葬刀蛛（`ReaperTroop._stamp`）、骷髅兵（`_draw_soldier`）、BOSS 母蛛图集都把完整彩色贴图画在高物（柱子/岩石）上面。
+  - 新增 `battlefield._enemy_cover_half(enemy)` 统一各怪的高物遮挡判定半宽（小蜘蛛 `half_width`、葬刀蛛按 `hurt_radius*1.25`、骷髅 `radius*1.6`、BOSS `radius*2`），`_refresh_over` 把所有怪都按这个半宽登记进 `update_occluders` 的 masked 列表（不触发整层半透明 veil，只打开挡路的高物）。
+  - 葬刀蛛 / 骷髅 / 母蛛被高物挡住时把透明度打包为 `SpiderArt.pack_alpha(alpha, SpiderArt.COVERED)`，在 `entities.gdshader` 里按 `cover_tex` 挖掉被挡像素；`ReaperTroop._stamp` 只对景深虚化（软半径 < 7.99）外扩 `SOFT_PAD`，遮挡挖空不再外扩取样。
+- **高物遮挡白色半透明剪影（新增 `Godot/cavern/xray.gdshader`，`battlefield._xray` 层）**：在 `_over`（高物层）之上、`_front`（洞顶前景）之下新增 `_xray` 画布，材质 `xray.gdshader` 只保留「贴图 alpha × 高物层 cover_tex alpha」的像素并输出白色半透明（`XRAY_ALPHA=0.55`）。`_refresh_over` 每帧检测有敌人被 `cavern.covers()` 挡住就显示并重画；`_draw_enemy_xray` 按怪种分别调 `SpiderTroop.draw_xray` / `ReaperTroop.draw_xray` / `SkeletonSquad.draw_xray` / `_draw_broodmother_xray`（帧选择与普通绘制共用新抽出的 `_spider_sheet_pick`），兜底画白色圆。玩家仍保持原有遮挡行为不动。
+- **剑气对地图环境判定缩小、对怪不变（`Godot/run.gd`、`Godot/tests/qi_collision_test.gd`）**：新增 `QI_ENV_SCALE=0.72`；`_wave_polygon` / `_wave_sweep_polygons` 增加 `shrink` 参数，环境用时把轮廓朝「该方向该帧实测轮廓的最前缘点」位似收拢到 72%（两翼/后缘明显收窄，前缘点保持原位，8 向 × 8 帧任何一点都不比原轮廓更靠前，`wave.pos` 不会插进墙里）；`_wave_wall_contact`（实心墙/关着的门）与 `_wave_hard_fixture` / `_strike_fixtures`（石/金属/晶体/骨/木等硬摆件）改用缩小轮廓；敌人（含葬刀蛛分部位 `ReaperAi.hit_in_polygons`）、虫卵、敌方弹体仍用完整 `sweep`，判定不变。新增 `_test_env_shrink_not_enemy`（面积明显缩小、前缘微退、只被完整轮廓擦到的侧向小怪仍被命中）。
+- **手动渲染验证（xvfb + OpenGL 软渲染截图）**：在蛛巢房间把骷髅兵 + 小蜘蛛放到柱子正后方，被柱子盖住的部分只显示白色半透明剪影，柱子外的部分仍是正常彩色贴图；剑气相关 headless 回归全过（qi_collision / attack_token / migration_smoke / data_system / spider_reaper 162 项 / spider_combat / treasure_smoke / jux_phantom / jux_blink / demon_rage_pursuit / cavern_layout / cavern_props）。
+- **审核修复（子 Agent 只读复审 PASS）**：`_draw_enemy_xray` 开头统一按 `_near(enemy.pos)` 套 HD-2D 透视矩阵（骷髅 / 母蛛 / 兜底白圆不再错位缩小），循环结束复位 `Transform2D.IDENTITY`（矩阵不再串到下一只怪）；环境轮廓前缘改按实测轮廓最大投影点定位（消除 S/N 压扁向与第 0 帧的前伸）；蜘蛛等死亡淡出尸体同样挖空并画对应淡出剪影；测试补 8 向 × 8 帧面积缩小且前缘不超前断言。复审实测骷髅/母蛛剪影与正常绘制重合、SPIDER→SKELETON 顺序无矩阵残留。
+- **版本**：`export_presets.cfg` 升至 `version/code=102`、`version/name="2.01"`、Windows `file_version/product_version="2.01.0.0"`。
+- **构建**：APK `冷刃回廊.apk`（132,885,061 B，md5 `194dec591274f8145a67212a45292e9a`，versionCode 102 / 2.01）；EXE `冷刃回廊.exe`（231,421,216 B，md5 `d2505969fad2fc473e80255699ee4b35`）。
+
+## 2026-12-28 剑气八向偏移修正（屏幕系罗盘角统一 + 逐向贴图轮廓碰撞）+ 手机端普攻改按主角面前方向 + 构建 v2.00（versionCode 101）
+
+- **剑气流向/偏移根因（`Godot/Main.gd`、`Godot/run.gd`、`Godot/battlefield.gd`）**：此前瞄准角混用了两套坐标系——鼠标 `to_map(mouse)` 给的是「世界方向」，而朝向贴图、剑气 8 向图集和 `fan_world_dir` 扇角补偿都是按「屏幕方向」定义的，HD-2D 24° 俯角下两者最多差二十多度，屏幕正下打出去会斜一截，且八向选图会选到相邻档位（如正下被算成 115°→选 SW 贴图，月牙和轨迹不共轴）。
+  - 统一约定：`player.aim` / `swing.angle` / 鼠标瞄准 / 触屏方向一律为「屏幕系罗盘角」（0°=右，顺时针）；只在进入世界几何（剑气飞行、近战扇弧、追击、烟雾下砸）时经 `_fan_angle` → `battlefield.fan_world_dir` 换算成世界方向；新增逆变换 `battlefield.screen_angle_to` / `run._screen_angle` 供魔族追击锁定用。
+  - 出波 `run._qi_launch(origin, aim_screen)`：先把屏幕瞄准角吸到最近 45° 档（`qi_octant`），再扇角补偿成世界发射方向，返回 `{di, angle, wdir}`；`Shot.qi_di` 随剑气存档（旧存档 -1 时按速度角回退），`battlefield._qi_wave_state` / `_draw_qi_fx` 改用 `wave.qi_di` 选图，不再拿世界速度角去凑档位。
+- **剑气碰撞轮廓逐向实测（`Godot/run.gd`、`Godot/tools/qi_outline_table.py`、`Godot/tests/qi_collision_test.gd`）**：`QI_OUTLINE_RADII`（仅 E 向、旋转 45° 复用）换成 `QI_OUTLINE_DIRS`（8 向 × 8 帧，每帧 36 个 10° 档，由各向 `base_<DIR>.bin` 实测生成）；`_wave_polygon` 把贴图格/屏幕坐标里的轮廓经 `to_screen` → `to_map` 反投影回地面世界坐标，墙/硬摆件/敌人/虫卵共用同一份轮廓，消散碎光也按逐向轮廓起飞。
+- **手机端普攻改按主角面朝方向（`Godot/Main.gd`、`Godot/touch_controls.gd`、`Godot/run.gd`）**：触屏「斩」键只负责出招，删掉 `touch_controls.aim_vec` 的拖动瞄准与方向指示线、删掉 `Main._resolve_aim` 的「拖动定向 / 轻触自动瞄最近敌人」逻辑；普攻与蓄力起手统一取 `run.facing_angle()`（蓄力看 aim、出招看招式朝向、闪避看冲刺方向，否则看最后移动方向，并吸到 8 向档位，与朝向贴图一致）。PC 端 WASD/方向键出招同样吸 8 向；鼠标左/右键仍按鼠标屏幕方向瞄准。
+- **测试**：`tests/qi_collision_test.gd` 改为逐向轮廓断言（E 前缘/翼宽、S/N 透视压缩形状差异、`_qi_launch` 22°/23° 吸附档位、`qi_di` 存档往返）；headless 回归：`qi_collision_test`、`attack_token_test`、`migration_smoke`、`data_system_test`、`spider_reaper_test`（162 项）、`spider_combat_test`、`treasure_smoke_test`、`jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test`、`cavern_layout_test` 全部通过。
+- **版本**：`export_presets.cfg` 升至 `version/code=101`、`version/name="2.00"`、Windows `file_version/product_version="2.00.0.0"`。
+- **独立审核（子 Agent 只读复审，多轮）**：第 1 轮抓到闪避无输入时把屏幕 aim 当世界位移、龙族 D3 收尾剑气把世界 dash_dir 角写回屏幕 aim；第 2 轮抓到 `dash_dir` 改为世界向量后 `move_dir`、3D 剑士闪避朝向（`battlefield.player_motion_heading`、`armed_motion` DODGE `_heading`）仍直接用 `dash_dir.angle()`；修法：新增 `run._world_dir_screen_angle(dir) = _screen_angle(pos, pos+dir)` 统一收口，`dash_dir`/`blink_dir` 只作世界位移，`move_dir`/朝向/镜头方位一律走该函数；魔族残影朝向按 `afterimage_pos` 换算。最终复审 PASS（360 采样：闪避位移 0.0001°、闪避中/后 `facing_angle` 错判 0/360、并列幻影 facing/heading 0 错判、headless 回归全过）。
+- **已知小项（不阻塞）**：pre-2.00 老存档里 `smoke_angle`/`swing.angle`/`dash_dir` 仍是世界角，升级瞬间的旧快照可能有 ≤1 档偏差，新存档正常；击飞倒地 `knock_dir` 镜头方位仍是既有世界角用法，未在本版改动。
+- **构建 v2.00**：
+  - `apk/冷刃回廊.apk`：125,067,637 B，md5 `d16cf29765f2ad71fd3b33899ce74f94`，versionCode 101 / versionName 2.00。
+  - `exe/冷刃回廊.exe`：200,941,112 B，md5 `b8f55cde32d1c9f5ea17b7e9dae2f9a5`。
+- 构建产物未入库；本轮改动已本地提交（v1.99 与 v2.00 均尚未 push）。
+
+## 2026-12-28 攻击令牌攻击后休眠 1.5 秒再发放 + 手机端蓄力改按角色面前方向起手 + 构建 v1.99（versionCode 100）
+
+- **攻击令牌休眠（`Godot/run.gd`）**：怪物一次攻击结束后令牌不再立刻归还，而是进入 `ATTACK_TOKEN_REST_TIME=1.5s` 休眠（池级 `attack_token_rests`：`{kind, t, owner}`）；休眠期间 `attack_tokens_in_use` 仍计入占用，别的怪拿不到、原持有者也不能立刻再拿，t 归零才回到令牌池。到期那一帧原持有者先让位 `ATTACK_TOKEN_YIELD_TIME=0.06s`（避免数组靠前的怪每次抢先拿回导致后面的怪永远轮不到）；敌人死亡仍立即 `_free_attack_token` 不占池；换房/新局 `_reset_attack_token_rules` 清空休眠表。瞬发型（接触/施法/齐射，`token_hold`）同样在 hold 结束 → `release_attack_token` 时进入 1.5s 休眠；远程令牌的术士/吐丝蛛不受影响地单独用另一类令牌。
+- **手机端蓄力方向（`Godot/Main.gd`、`Godot/touch_controls.gd`）**：蓄力不再用长按拖拽「蓄」按钮瞄准（删掉 `touch_controls.charge_aim_vec` 的拖动与方向指示线）；触屏上按住蓄力起手那一帧直接取角色当前面前方向 `player.move_dir`（空则退回当前朝向）作为剑气方向并锁定，蓄力期间推摇杆/推右摇杆都不再改方向。PC 端鼠标右键蓄力瞄准保持原样（`run.gd` 未改）。
+- **测试**：`tests/attack_token_test.gd` 新增 `_test_rest_delay`（1.4s 仍占用、1.5s 后归还、原持有者让位、无人要时可拿回）并把三怪轮转窗口由 7s 放宽到 15s；headless 回归：`attack_token_test`、`qi_collision_test`、`migration_smoke`、`data_system_test`、`spider_reaper_test`（162 项）、`spider_combat_test`、`treasure_smoke_test`、`jux_phantom_test`、`jux_blink_test`、`demon_rage_pursuit_test`、`cavern_layout_test` 全部通过。
+- **版本**：`export_presets.cfg` 升至 `version/code=100`、`version/name="1.99"`、Windows `file_version/product_version="1.99.0.0"`。
+- **构建 v1.99**：
+  - `apk/冷刃回廊.apk`：125,063,541 B，md5 `3533e03ea7ee4efedb95632cd0756c26`，versionCode 100 / versionName 1.99。
+  - `exe/冷刃回廊.exe`：200,937,896 B，md5 `7efd96cb63dfa73602e4977fdf76c4e5`。
+- 构建产物未入库；本轮改动已本地提交，未 push。
+
+## 2026-12-28 再次合并 origin/master（PR #17 葬刀蛛震地特效/震飞倒地/横剪优先）+ 构建 v1.98（versionCode 99）
+
+- **来源**：MaxiiaSun 提交 `2a55b7b`「葬刀蛛接入24°俯角震地特效、震荡波震飞倒地屏震与横剪优先判定」与合并提交 `7364c3a`（PR #17）。
+- **合并**：v1.97（`4dfe709`）与 `origin/master` 合并为 `c6b4d60`；仅 `CHANGELOG.md` 有冲突（两边都在顶部追加记录），保留双方条目；`Godot/run.gd` 自动合并成功（本地 `QI_OUTLINE_RADII`/`afterglow` + 远端 `knock_player`/`knockdown`/`camera_shake` 均在）。带入 `combat_fx/ground_slam.png`、`heavy_landing.png`、`combat_fx.json`、`reaper_ai.gd`/`reaper_troop.gd`、`armed_motion.gd`、`Main.gd` 等。
+- **回归**：headless `--import` 干净；`attack_token_test`、`qi_collision_test`、`migration_smoke`、`data_system_test`、`spider_reaper_test`（162 项 0 失败）、`spider_combat_test` 全部通过。
+- **版本**：`export_presets.cfg` 升至 `version/code=99`、`version/name="1.98"`、Windows `file_version/product_version="1.98.0.0"`。
+- **构建 v1.98**：
+  - `apk/冷刃回廊.apk`：125,063,541 B，md5 `64a4780dae8fe8232dd6526f1985cb23`，versionCode 99 / versionName 1.98。
+  - `exe/冷刃回廊.exe`：200,937,896 B，md5 `a42d0398de46531ea73463048b83f9cf`。
+- 构建产物未入库；本轮改动已本地提交并推送 origin/master。
+
+## 2026-12-28 合并 GitHub origin/master（PR #16 葬刀蛛分部位肉质/碰撞材质）+ 构建 v1.97（versionCode 98）
+
+- **来源**：MaxiiaSun 提交 `b5115ac`「葬刀蛛分部位肉质与碰撞材质绑定，血肉禁火花，甲壳改红血」与合并提交 `7eb17ff`（PR #16）。
+- **合并**：本地 `master`（`953a09f`，v1.96 剑气轮廓碰撞 + 消散/残辉 + PC 拉伸月牙修复）与 `origin/master` 合并为 `c226d0f`；`CHANGELOG.md` 与 `Godot/run.gd` 两边都改到，手工保留双方改动（本地 `QI_OUTLINE_RADII` 轮廓碰撞、`afterglow` 残辉/消散逻辑 + 远端 `hit_material` 肉质/材质受击与禁止火花逻辑），无冲突残留标记。带入远端 `combat_feedback.gd`、`data_registry.gd`、`data/enemies.json`、`data/materials.json`、`spiders2d/reaper_ai.gd` 与相关测试。
+- **回归**：headless `--import` 干净；`attack_token_test`、`qi_collision_test`、`migration_smoke`、`data_system_test`、`spider_reaper_test`（葬刀蛛规则 151 项 0 失败）、`spider_combat_test` 全部通过。
+- **版本**：`export_presets.cfg` 升至 `version/code=98`、`version/name="1.97"`、Windows `file_version/product_version="1.97.0.0"`。
+- **构建 v1.97**：
+  - `apk/冷刃回廊.apk`：125,018,067 B，md5 `78b08c2568e21e6c3020d3294ffe3bdb`，aapt2 确认 versionCode 98 / versionName 1.97。
+  - `exe/冷刃回廊.exe`：200,895,168 B，md5 `65f1919c592c0461ebfff7d5ba8acb90`。
+- 构建产物未入库；本轮改动已本地提交，未 push。
+
+## 2026-12-28 修复「剑气很短就消失（像碰到地图）」+ 撞墙消散/残辉动画（v1.96，versionCode 97）
+
+- **现象**：① 蛛巢深渊里贴墙/走廊放剑气，明明没碰到石头，月牙刚出手就在原地消散；② 撞到硬材质（墙/摆件）后剑气只是 0.1 秒原地线性淡出，没有消散动画，也没有残辉。
+- **根因**：
+  - ① 旧 `run._wave_wall_contact` 用扇环采样（弧心 `wave.pos - dir*0.84R`，半径 0.5R~1.3R，张角 ±span≈±1.12~1.22 rad=±64°~70°）。实测图集 `assets/fx/qi3d/base_E.bin`（4×2 格、每格 320px，1R≈96.5 贴图像素）月牙可见主体（alpha×max(rgb)≥0.30 最大连通块）前缘只到 1.28R（相对格中心）、横向半宽仅 0.60R；旧扇环侧翼在 ±70° 方向横向达 1.22R（=54px width1 / 88px 满蓄 1.65），比可见月牙宽一倍多 → 贴墙/走廊出手时看不见的侧翼先撞到 38px 网格实心墙，刚出手就消散。同时旧伤害多边形前缘相对 `wave.pos` 只探出 0.16R（贴图 0.44R），旧判定用精确角而贴图按 45° 档位选图，自由瞄准时朝向也有偏差。
+  - ② 旧版撞硬材质仅设 `Shot.dissipate=0.10s`，`battlefield.gd` 里只把 alpha 乘线性衰减（帧冻结），另有 combat_feedback 的 0.11s 命中火花；没有消散动画与残辉（飞满时长末段只有 `life/0.32` 渐隐 + 第 8 帧碎散图）。
+- **修复**：
+  - `run.gd`：新增 `QI_FRAME_TICKS`、`QI_OUTLINE_ANGLES`、`QI_OUTLINE_RADII`（8 帧×角度半径表，由新增 `tools/qi_outline_table.py` 从 `base_E.bin` 掩码最大连通块实测生成，左右镜像）；`qi_frame_at` / `qi_outline` / `qi_sprite_angle`（45° 档位，与绘制 `di` 同公式）/ `_wave_polygon`；`_wave_wall_contact` 改为沿轨迹每 4px 采样、对轮廓多边形 AABB 内实心格用 `Geometry2D.intersect_polygons` 精确相交（返回相交重心作 contact）；敌人/虫卵命中沿用同一轮廓多边形（`_arc_polygon_touches_circle`），墙/摆件/敌人/虫卵共用同一份贴图轮廓，做到「看到哪里打到哪里」；删除旧 `WAVE_ARC_STEPS` / `WAVE_HARD_RADIUS_SCALE`（run.gd 内）。`QI_DISSIPATE_TIME` 0.10→0.28s，新增 `QI_AFTERGLOW_TIME=0.50s`、`Shot.afterglow`（写入/读取存档）；`update_waves` 状态机：飞行 → 消散 0.28s（原地）→ 残辉 0.50s（原地）→ 移除，两阶段不移动不结算命中；龙族 `pierce` 不变。
+  - `battlefield.gd`：`QI_SLOT_COUNT` 6→8；新增 `QI_AFTERGLOW_TIME=0.50`、`QI_AFTERGLOW_FRAME=5`、`QI_AFTERGLOW_ALPHA=0.34`；`_qi_wave_state` 增加消散分支（帧推进到碎散帧 7、scale 1→1.22、fade=`(1-dp)^1.35`、前半段保留贴地影）与残辉分支（图集第 5 帧、scale 1.16→1.32、fade=`0.34*smoothstep(0,0.12,ap)*(1-ap)^1.5`、无阴影），新增 `shadow` 标志供 `_draw_wave_shadows` 跳过；新增加色碎光层 `_qi_fx`（`QiFxDraw`，`CanvasItemMaterial BLEND_MODE_ADD`，位于前后发光槽之后、`_over` 之前）与 `_draw_qi_fx`（16 个确定性像素块从轮廓外飞散，HD-2D 走 `to_screen/_near` 换算，不占用 run 随机数）。
+  - 新增 `tests/qi_collision_test.gd`（轮廓表/多边形/墙碰撞/消散残辉状态机回归）、`tools/qi_outline_table.py`（`--overlay` 可出叠加校验图）。
+- **量化对比**（真实蛛巢第 1 层 seed 4567，240 个合法出手位×16 方向，<60px 就消散占比）：width=1.0 旧 48.3% → 新 25.0%；width=1.65（满蓄）旧 68.8% → 新 33.3%（新版剩余部分是正对墙的自然撞墙）；平均飞行距离 91→152px / 53→123px。
+- **独立审核**（子 Agent）：
+  - 代码审核 PASS：独立复测图集 8 帧前缘/半宽、重跑 `qi_outline_table.py` 与 `run.gd` 常量逐值一致（0 不匹配）；墙碰撞遍历方向/插值/OOB/关门/穿透/硬材质路径均正确；性能 34µs/次 vs 旧 148µs/次（约快 4.2 倍）；残留低严重级观察项 4 条（测试仅断言静态表、缺前缘追击用例、消散末段 scale 1.22→残辉 1.16 在 alpha≈0 时交接、碎光不走 cover_cut）不阻塞。
+  - 真机视觉验收 PASS（Windows RTX 4070 Vulkan Forward+，1600×900 CANVAS_ITEMS，探针跑真实 Main.tscn 蛛巢第 1 层）：贴墙平行发射飞 27 tick≈397px 才撞右端墙（旧版 tick0 即消散）；正对墙 tick11 `pos=(479,558)` 接触墙格 (11,13)、gap_x=20px 未插墙；消散 8 帧≈0.267s、残辉 16 帧≈0.533s、`seen_glow=true`、残辉阶段无地面阴影、无闪回/遮挡错误；普通飞行月牙完整（v1.95 渲染未回退）；stderr 0 字节、无 SCRIPT/shader 报错。
+- **验证**（vm headless）：`qi_collision_test`、`migration_smoke`、`attack_token_test`、`data_system_test`、`jux_phantom_test`、`jux_blink_test`、`treasure_smoke_test`、`demon_rage_pursuit_test`、`spider_combat_test`、`spider_reaper_test`、`town_ui_test`、`cavern_layout_test`、`cavern_props_test` 全部 PASS（回退旧扇环的副本上 `qi_collision_test` 可复现原 bug 失败）。
+- **版本**：`export_presets.cfg` 升至 `version/code=97`、`version/name="1.96"`、Windows `file_version/product_version="1.96.0.0"`（含上一轮 v1.95 未提交的 PC 拉伸月牙修复一并入库）。
+- **构建 v1.96**：
+  - `apk/冷刃回廊.apk`：125,009,875 B，md5 `3b2d0dba2fee07ced52305c145921ffe`，`--export-debug "Android"` 导出，aapt2 确认 versionCode 97 / versionName 1.96，debug 签名，仅 arm64-v8a，包内 `assets/fx/qi3d/` 24 个 `.bin`，无 tools/tmp 残留，已删 `.idsig`。
+  - `exe/冷刃回廊.exe`：200,886,192 B，md5 `bdbfa7c6487f72d02727e4667d5efe5b`，PE32+ 单文件（内嵌 pck），FileVersion/ProductVersion 1.96.0.0。
+- 构建产物未入库；本次改动已本地 commit，待用户确认后推送 origin/master。
+
+## 2026-12-28 修复 PC 实机「剑气只有贴地阴影、没有月牙光效」+ 构建 v1.95（versionCode 96）
+
+- **现象**：v1.94 在 PC 上实机游玩时，剑气仍有判定与地面椭圆阴影，但发光月牙完全不显示（Android / 960×600 小窗不复现）。
+- **根因**：PC 洞窟里 `Main._sync_pc_title_scale_mode()` 会把 root window 切到 `Window.CONTENT_SCALE_MODE_CANVAS_ITEMS`，窗口被拉伸后渲染目标 `rt` 远大于画面内容（1600×900 → rt 2400×1348；1920×1080 → rt 3455×1941），而 `shaders/qi_glow.gdshader` 的像素栅格与遮挡采样用的是 `SCREEN_UV / SCREEN_PIXEL_SIZE`（屏幕像素），`rect_origin` 却是画布内容坐标（1:1）；两者对不上导致 `uv01` 整块越界被 `discard`，整个月牙不绘。阴影层 `_draw_wave_shadows` 走 `draw_colored_polygon`，不依赖屏幕 UV，所以只看得见影子。
+- **修复**（`battlefield.gd`、`shaders/qi_glow.gdshader`、`shaders/qi_shadow.gdshader`）：
+  - `qi_glow.gdshader`：不再用 `SCREEN_UV/SCREEN_PIXEL_SIZE`；由绘制矩形自身的 `UV → uv01_in → local_px = rect_origin + uv01_in*rect_size` 还原画布局部像素再量化到 `pixel`（2px）栅格；遮挡采样改用 `block_center * cover_uv_scale + cover_origin_uv`（新增 uniform `cover_uv_scale`、`cover_origin_uv`）。4×4 盒式平均、`blend_add, unshaded`、fade / cover_cut 逻辑不变。
+  - `qi_shadow.gdshader`：遮挡采样改为 `texture(cover_tex, UV)`，UV 由 `_draw_wave_shadows` 的 `draw_polygon(pts, cols, uvs)` 传入（画布像素 × `cover_uv_scale` + 高物层原点偏移）。
+  - `battlefield.gd`：`_qi_wave_state` 去掉 `get_global_transform_with_canvas()` 换算，`corner = sc - size/2` 直接在战场局部（=画面内容像素）对齐 2px 栅格；`_draw_wave_sprite` 新增 `cover_uv_scale/cover_origin_uv` 参数；新增 `_qi_cover_uv_scale()`（`1 / get_viewport_rect().size`）；`_draw_wave_shadows` 改 `draw_polygon` 带 UV。
+- **验证**（Windows 真机 RTX 4070 Vulkan Forward+，探针 exe = 仓库 fc7fceb + 本修复 + `_probe_main.gd`，跑真实 Main.tscn / cavern / run.tick 满蓄放剑气）：
+  - 修复前：`CANVAS_ITEMS` 1600×900 复现「有阴影无月牙」；`VIEWPORT` 模式一切正常。
+  - 修复后：A(VIEWPORT 1067) / B(CANVAS 1600×900，rt 2400×1348) / C(CANVAS 1920×1080，rt 3455×1941) / D(CANVAS 1067) / E(1920×1080 朝北，后层槽) 五个环境全部出月牙，2px 像素块正确；C/E 中墓碑等摆件的 `over_view` 遮挡仍能正确挖掉被挡部分；日志 `PROBE_DONE` 无 shader 报错。
+  - vm headless 回归：`--import` 干净；`attack_token_test`、`migration_smoke`、`data_system_test` 均 PASS（`custom_samplers` 报错为 headless dummy 渲染器既有无害噪声）。
+- **版本**：`export_presets.cfg` 升至 `version/code=96`、`version/name="1.95"`、Windows `file_version/product_version="1.95.0.0"`。
+- **构建 v1.95**：
+  - `apk/冷刃回廊.apk`：124,997,422 B，md5 `15a69e24de9b7c16b0c2eaa416a7e307`，aapt2 确认 versionCode 96 / versionName 1.95，debug 签名。
+  - `exe/冷刃回廊.exe`：200,882,272 B，md5 `c723338af97fab14c3be440f9d85e084`，PE32+ 单文件（内嵌 pck）。
+- 构建产物未入库；本轮改动未 commit/push。
 
 ## 2026-12-28 跃斩落地横剪优先结算伤害
 

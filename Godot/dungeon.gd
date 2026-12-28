@@ -452,6 +452,18 @@ func _link(a: int, b: int) -> void:
 	rooms[a].links.append(b)
 	rooms[b].links.append(a)
 
+## 玩家现在这间房直接连着的下一间「Boss 房」（正式 BOSS 房 / 守关房 / 下层之门）且还没去过时返回它的编号，否则 -1。
+## 小地图据此在玩家站到 Boss 房前一间时，把下一间 Boss 房提前标红
+func next_boss_room() -> int:
+	if index < 0 or index >= rooms.size():
+		return -1
+	for link: int in rooms[index].links:
+		if rooms[link].visited:
+			continue
+		if rooms[link].kind == Kind.BOSS or link == gate or not rooms[link].guard.is_empty():
+			return link
+	return -1
+
 ## 地图上能画出来的部分（战争迷雾）：rooms 去过的房间，links 两头都去过的通道，exits 去过的房间里通往没去过处的门 [房间, 方向]，
 ## area 去过的房间占哪几格。没去过的房间在哪、是什么、一共多大，都不能从这里看出来
 func seen_map() -> Dictionary:

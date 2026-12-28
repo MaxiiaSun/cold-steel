@@ -349,7 +349,12 @@ func _physics_process(dt: float) -> void:
 	var charge_held := Input.is_action_pressed(&"charge") \
 		or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 	var mouse_pos := get_local_mouse_position()
-	var aim_point := battlefield.to_map(mouse_pos)
+	# 瞄准角统一成「屏幕系罗盘角」（与朝向贴图/剑气八向一致）：鼠标取「主角屏幕位置 → 光标」的方向。
+	# 以前这里用 to_map(mouse) 得到世界方向（HD-2D 下与屏幕方向差最多二十多度），后面再按屏幕角做剑气扇角补偿
+	# 就叠加成两倍偏差——屏幕正下打出去会斜一截。现在传进来的 aim_point 全是「主角位置 + 屏幕方向×240」。
+	var mouse_screen := battlefield.to_screen(run.player.pos)
+	var aim_angle := (mouse_pos - mouse_screen).angle()
+	var aim_point := run.player.pos + Vector2.from_angle(aim_angle) * 240.0
 	# 键盘攻击 / 蓄力（J、空格、K）不再跟鼠标瞄准，而是朝主角面前的方向出刀；
 	# 鼠标左键 / 右键攻击仍保持鼠标瞄准。触屏路径在下面会覆盖 aim_point。
 	if run.mode == Run.Mode.PLAY and _keyboard_attack_pressed():
@@ -420,18 +425,15 @@ func _physics_process(dt: float) -> void:
 		if touch.charge_held:
 			charge_held = true
 		tap = touch.tap_pos
-		var aim_dir: Vector2 = touch.aim_vec
-		if aim_dir == Vector2.ZERO:
-			aim_dir = touch.charge_aim_vec
-		if aim_dir == Vector2.ZERO and run.player.charging:
-			# 蓄力时摇杆往哪推，剑气就朝哪放
-			aim_dir = touch.move_vec
-		if run.player.charging:
-			# 蓄力时方向只听玩家的，别被最近敌人拽走
-			aim_point = run.player.pos + Vector2.from_angle(run.player.aim) * 240.0 \
-				if aim_dir == Vector2.ZERO else _resolve_aim(aim_dir)
+		if touch.charge_held and not run.player.charging:
+			# 手机端蓄力：不拖拽瞄准，起手这一帧按主角当前面朝方向（8 向朝向）定方向
+			aim_point = run.player.pos + Vector2.from_angle(run.facing_angle()) * 240.0
+		elif run.player.charging:
+			# 蓄力期间方向已锁定（起手时定的面朝方向）
+			aim_point = run.player.pos + Vector2.from_angle(run.player.aim) * 240.0
 		else:
-			aim_point = _resolve_aim(aim_dir)
+			# 手机端普攻：不再用攻击键/摇杆瞄准，也不再自动瞄最近敌人，一律按主角当前面朝的方向出招
+			aim_point = run.player.pos + Vector2.from_angle(run.facing_angle()) * 240.0
 		if tap.x >= 0.0:
 			if run.mode == Run.Mode.PAUSE:
 				if not PAUSE_PANEL.has_point(tap) and pause_confirm_action == "":
@@ -893,33 +895,11 @@ func _keyboard_attack_pressed() -> bool:
 		or Input.is_physical_key_pressed(KEY_K)
 
 func _keyboard_facing_dir(movement: Vector2) -> Vector2:
-	# 面前的方向：正在按移动键时取输入方向（可边走边转刀），否则沿用角色最后一次面向
+	# 面前的方向：正在按移动键时取输入方向（可边走边转刀），否则沿用角色最后一次面向；
+	# 吸到 8 向档位，和画面上的朝向贴图一致
 	if movement.length() > 0.2:
-		return movement.normalized()
-	var player: Run.Player = run.player
-	if player.dash_time > 0.0 and player.dash_dir.length() > 0.1:
-		return player.dash_dir.normalized()
-	if player.move_dir.length() > 0.1:
-		return player.move_dir.normalized()
-	return Vector2.RIGHT
-
-func _resolve_aim(dir: Vector2) -> Vector2:
-	if dir.length() > 0.05:
-		return run.player.pos + dir.normalized() * 240.0
-	var best := INF
-	var target := Vector2.ZERO
-	var found := false
-	for e in run.enemies:
-		if e.hp <= 0.0:
-			continue
-		var dist: float = run.player.pos.distance_squared_to(e.pos)
-		if dist < best:
-			best = dist
-			target = e.pos
-			found = true
-	if found:
-		return target
-	return run.player.pos + Vector2.from_angle(run.player.aim) * 240.0
+		return Vector2.from_angle(Run.qi_octant_angle(movement.angle()))
+	return Vector2.from_angle(run.facing_angle())
 
 func _process(dt: float) -> void:
 	if loading:
@@ -1188,6 +1168,10 @@ func _draw_minimap() -> void:
 	var rooms: Array = run.dungeon.rooms
 	var seen: Dictionary = run.dungeon.seen_map()
 	var used: Rect2 = seen.area
+	# 站在 Boss 房前一间：把还没去过的下一间 Boss 房也画进小地图，标成红色
+	var next_boss: int = run.dungeon.next_boss_room()
+	if next_boss >= 0:
+		used = used.expand(rooms[next_boss].cell)
 	var small := used.size.x <= 4.0 and used.size.y <= 2.0
 	var STEP := Vector2(20, 16) if small else Vector2(15, 12)
 	var half := Vector2(5, 4) if small else Vector2(4, 3)
@@ -1197,15 +1181,26 @@ func _draw_minimap() -> void:
 	_panel(panel)
 	for link: Array in seen.links:
 		hud.draw_line(anchor + Vector2(rooms[link[0]].cell) * STEP, anchor + Vector2(rooms[link[1]].cell) * STEP, Color("#665a78"), 2)
+	var boss_dir := Vector2i.ZERO
+	if next_boss >= 0:
+		boss_dir = rooms[next_boss].cell - rooms[run.dungeon.index].cell
 	for way: Array in seen.exits:                # 没走过的门只露个头
+		if next_boss >= 0 and int(way[0]) == run.dungeon.index and Vector2(way[1]) == Vector2(boss_dir):
+			continue                              # 这扇门后就是下一间 Boss 房：整格标出来，不画门头
 		var from := anchor + Vector2(rooms[way[0]].cell) * STEP
 		hud.draw_line(from, from + Vector2(way[1]) * STEP * 0.45, Color("#665a78"), 2)
+	if next_boss >= 0:
+		hud.draw_line(anchor + Vector2(rooms[run.dungeon.index].cell) * STEP,
+			anchor + Vector2(rooms[next_boss].cell) * STEP, Color("#665a78"), 2)
 	for i: int in seen.rooms:
 		var center := anchor + Vector2(rooms[i].cell) * STEP
 		var rect := Rect2(center - half, half * 2.0)
 		hud.draw_rect(rect, ROOM_COLORS[4 if i == run.dungeon.gate else rooms[i].kind])
 		if i == run.dungeon.index:
 			hud.draw_rect(rect.grow(2), TEXT, false, 1)
+	if next_boss >= 0:                            # 下一间 Boss 房：小地图上标红
+		var boss_center := anchor + Vector2(rooms[next_boss].cell) * STEP
+		hud.draw_rect(Rect2(boss_center - half, half * 2.0), Color("#e2353f"))
 
 func _draw_moves() -> void:
 	var demon: bool = run.player.branch == Run.BRANCH_DEMON

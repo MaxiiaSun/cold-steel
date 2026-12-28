@@ -140,6 +140,14 @@
           "value": 0.12
         }
       ]
+    },
+    {
+      "id": "blood_vial",
+      "name": "血瓶",
+      "effect": "立即回复 1 点生命",
+      "price": 8,
+      "color": "#e0525a",
+      "consumable": true
     }
   ]
 }

@@ -147,8 +147,11 @@ const QI3_DIR_NAMES := ["E", "SE", "S", "SW", "W", "NW", "N", "NE"]
 const QI3_SHEET_SIZE := Vector2(1280.0, 640.0)          # 320 版 4×2 图集
 const QI3_CELL_UV := Vector2(0.25, 0.5)                 # 一格占图集的 UV 尺寸
 const QI_PIXEL := 2.0                                   # 像素化：1 个像素点 = 2 画布像素（与主角 80→160 一致）
-const QI_SLOT_COUNT := 6                                # 每层最多同时画 6 发剑气
-const QI_DISSIPATE_TIME := 0.10                         # 撞硬材质后的消散时长（与 run.gd 一致）
+const QI_SLOT_COUNT := 8                                # 每层最多同时画 8 发剑气（含消散/残辉占用的槽）
+const QI_DISSIPATE_TIME := 0.28                         # 撞硬材质后的消散动画时长（与 run.gd 一致）
+const QI_AFTERGLOW_TIME := 0.50                         # 消散结束后的残辉时长（与 run.gd 一致）
+const QI_AFTERGLOW_FRAME := 5                           # 残辉用的图集帧（最完整的月牙）
+const QI_AFTERGLOW_ALPHA := 0.34                        # 残辉起始亮度（加色，峰值约 0.3）
 const QI_COVER_CUT := 0.94                              # 被高物挡住时挖掉的比例（与实体着色器一致）
 # 阴影动画（八向统一）：F1 短小 → F3 渐长 → F4–F5 最长最清晰 → F6 淡散 → F7 碎片 → F8 消失
 const QI_SHADOW_ALPHA := [0.30, 0.42, 0.54, 0.64, 0.60, 0.40, 0.22, 0.06]
@@ -219,6 +222,7 @@ var _qi_sh: Node2D
 var _qi_back_slots: Array = []       ## 后层发光槽：飞得比主角远时用（被主角/敌人/摆件盖住）
 var _qi_front_slots: Array = []      ## 前层发光槽：画在角色之上、高物遮挡层（_over）之下
 var _qi_cover_tex: Texture2D
+var _qi_fx: Node2D                     ## 撞墙消散时飞散的碎光（加色）
 
 
 class QiDraw extends Node2D:
@@ -239,16 +243,27 @@ class QiSlot extends Node2D:
 			bf._draw_wave_sprite(self, mat, state)
 
 
+## 撞墙消散的碎光层：加色小块从月牙轮廓上炸开、拖尾下坠
+class QiFxDraw extends Node2D:
+	var bf: Node
+	func _draw() -> void:
+		if bf != null:
+			bf._draw_qi_fx(self)
+
+
 var view_focus := Vector2.ZERO        ## 镜头对准的地图位置
 var _view_revision := -1
 var _over := Node2D.new()             ## 高物层：半透明地盖在被挡住的角色上
 var _over_alpha := 0.0
+var _xray := Node2D.new()             ## 高物遮挡 X 光层：被身前高物挡住的那部分敌人画成白色半透明（盖在 _over 之上）
+var _xray_mat := ShaderMaterial.new()
 var _front := ColorRect.new()         ## 洞顶垂挂的前景：盖在角色上、后期之下
 var _post := ColorRect.new()          ## 移轴、暗角、色散、颗粒：盖在场景和角色上、界面之下
 var _entity_mat := ShaderMaterial.new()
 var _base := Transform2D.IDENTITY     ## 当前正在画的东西的透视，见 plant()
 const SCREEN_CENTER := Vector2(480, 300)
 const OVER_ALPHA := 0.55
+const XRAY_ALPHA := 0.55              ## 被高物挡住的敌人画成白色半透明的浓度
 const SHADE_FOOT := 5.0               ## 主角脚底在判定圆心下面几像素
 var _light := SpiderBaker.light()
 
@@ -285,9 +300,21 @@ func _ready() -> void:
 		_qi_back_slots.append(_new_qi_slot(true))
 	for i in QI_SLOT_COUNT:
 		_qi_front_slots.append(_new_qi_slot(false))
+	_qi_fx = QiFxDraw.new()
+	_qi_fx.bf = self
+	var qi_fx_mat := CanvasItemMaterial.new()
+	qi_fx_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	_qi_fx.material = qi_fx_mat
+	add_child(_qi_fx)                                    # 碎光在发光槽之后、高物遮挡层之前
 	_over.visible = false
 	_over.draw.connect(_draw_over)
 	add_child(_over)                                     # 高物遮挡层：在前后层发光之后 —— 摆件能盖住剑气
+	_xray.visible = false
+	_xray.draw.connect(_draw_xray)
+	_xray_mat.shader = preload("res://cavern/xray.gdshader")
+	_xray_mat.set_shader_parameter("xray_alpha", XRAY_ALPHA)
+	_xray.material = _xray_mat
+	add_child(_xray)                                     # X 光层：被高物挡住的敌人只留白色半透明剪影，在遮挡层之上、洞顶前景之下
 	_front.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_front.visible = false
 	var front_mat := ShaderMaterial.new()
@@ -316,7 +343,7 @@ func _sync_cavern(dt: float) -> void:
 		_view_revision = -1
 		run.fixture_hit.connect(cavern.hit_fixture)
 		(_front.material as ShaderMaterial).set_shader_parameter("front", cavern.front_view.get_texture())
-		for mat: ShaderMaterial in [_entity_mat, spiders.over.material]:
+		for mat: ShaderMaterial in [_entity_mat, spiders.over.material, _xray_mat]:
 			mat.set_shader_parameter("cover_tex", cavern.over_view.get_texture())
 		_qi_cover_tex = cavern.over_view.get_texture()
 		for mat: ShaderMaterial in _qi_materials(true):
@@ -359,6 +386,7 @@ func drop_cavern() -> void:
 	katana.use_parent_material = false
 	background.visible = true
 	_over.visible = false
+	_xray.visible = false
 	_post.visible = false
 	_front.visible = false
 	_over_alpha = 0.0
@@ -426,6 +454,14 @@ func fan_world_dir(origin: Vector2, aim: float) -> Vector2:
 	var d := w1 - origin
 	return d.normalized() if d.length_squared() > 1e-8 else aim_v
 
+## fan_world_dir 的逆：世界点 target 相对 origin 在屏幕上的方向（屏幕系罗盘角）。追击锁定时把世界方向换回瞄准系。
+func screen_angle_to(origin: Vector2, target: Vector2) -> float:
+	if cavern == null:
+		var dv := target - origin
+		return dv.angle() if dv.length_squared() > 1e-8 else 0.0
+	var d := to_screen(target) - to_screen(origin)
+	return d.angle() if d.length_squared() > 1e-8 else 0.0
+
 ## 这个位置的东西在画面上放大几倍：离镜头越近越大
 func _near(at: Vector2) -> float:
 	var far := cavern.distance_px()
@@ -448,9 +484,8 @@ func _refresh_over() -> void:
 	var others: Array[Vector2] = []
 	var masked := []
 	for enemy in run.enemies:
-		if enemy.ai == "spider":
-			masked.append([enemy.pos, spiders.half_width(enemy)])
-		else:
+		masked.append([enemy.pos, _enemy_cover_half(enemy)])
+		if enemy.ai != "spider":
 			others.append(enemy.pos)
 	# 剑气也算遮挡物：飞过高物身后时把该高物打开，高物层（over_view）才能盖住剑气
 	var waves: Array[Vector2] = []
@@ -460,6 +495,15 @@ func _refresh_over() -> void:
 	var active := cavern.update_occluders(run.player.pos, others, masked, waves)
 	_over_alpha = move_toward(_over_alpha, OVER_ALPHA if active else 0.0, get_process_delta_time() * 5.0)
 	_over.visible = _over_alpha > 0.0
+	# 有敌人被高物挡住时，把被挡住的那部分画成白色半透明剪影（每帧重画，姿势跟着敌人走）
+	var xray := false
+	for enemy: Run.Enemy in run.enemies:
+		if (enemy.hp > 0.0 or enemy.death > 0.0) and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
+			xray = true
+			break
+	_xray.visible = xray
+	if xray:
+		_xray.queue_redraw()
 	var view := cavern.over_view
 	if not _over.visible and not cavern.any_occluder():
 		view.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -476,6 +520,55 @@ func _draw_over() -> void:
 	var rect := get_viewport_rect()
 	_over.draw_texture_rect(cavern.over_view.get_texture(),
 		Rect2(-_over.get_global_transform().origin, rect.size), false, Color(1, 1, 1, _over_alpha))
+
+## 敌人「会被身前高物挡住」的判定半宽（地图像素）：决定要不要把挡路的高物算进遮挡层、以及挖掉多少
+func _enemy_cover_half(enemy: Run.Enemy) -> float:
+	if enemy.ai == "spider":
+		return spiders.half_width(enemy)
+	if ReaperAi.rigged(enemy):
+		return reapers.half_width(enemy)
+	if enemy.ai == "soldier":
+		return maxf(enemy.radius * 1.6, 24.0)
+	if run.dungeon.theme == 1 and enemy.type == Run.EnemyType.BOSS:
+		return enemy.radius * 2.0
+	return maxf(enemy.radius * 1.4, 10.0)
+
+
+## X 光层绘制：只画当前正被高物挡住的敌人（着色器再按高物层 alpha 只留被挡像素 → 白色半透明）
+func _draw_xray() -> void:
+	if cavern == null:
+		return
+	var on: CanvasItem = _xray
+	for enemy: Run.Enemy in run.enemies:
+		if enemy.hp <= 0.0 and enemy.death <= 0.0:
+			continue                                        # 存活或正在淡出的尸体
+		if not cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
+			continue
+		_draw_enemy_xray(on, enemy)
+	on.draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+func _draw_enemy_xray(on: CanvasItem, enemy: Run.Enemy) -> void:
+	# 和正常绘制一样先套 HD-2D 透视（plant 的同一矩阵：按 near 缩放 + to_screen 摆位）。
+	# 每次绘制都显式重设：draw_set_transform_matrix 在同一次 draw pass 里会残留到下一只怪，
+	# 而蜘蛛/葬刀蛛的 draw_xray 内部会再覆盖成各自的 grid_at，所以这里先兜底设好，骷髅 / 母蛛 / 白圆才不会被画错位置。
+	var k: float = _near(enemy.pos)
+	on.draw_set_transform_matrix(Transform2D(0.0, Vector2(k, k), 0.0, to_screen(enemy.pos) - position - enemy.pos * k))
+	var fade := 1.0 if enemy.hp > 0.0 else clampf(enemy.death / 0.3, 0.0, 1.0)
+	if enemy.ai == "soldier" and skeleton_squad != null:
+		var foot := enemy.pos + Vector2(0.0, enemy.radius * 0.6)
+		if skeleton_squad.draw_xray(on, enemy, foot, Color(1.0, 1.0, 1.0, fade)):
+			return
+	if enemy.ai == "spider":
+		spiders.draw_xray(on, enemy)
+		return
+	if ReaperAi.rigged(enemy) and reapers.ready_for(enemy):
+		reapers.draw_xray(on, enemy)
+		return
+	if run.dungeon.theme == 1 and enemy.type == Run.EnemyType.BOSS:
+		_draw_broodmother_xray(on, enemy)
+		return
+	on.draw_circle(enemy.pos, maxf(enemy.radius, 8.0), Color(1.0, 1.0, 1.0, fade))
 
 func update_walk_animation(previous_room_revision: int) -> void:
 	if previous_room_revision != run.room_revision:
@@ -499,7 +592,7 @@ func update_walk_animation(previous_room_revision: int) -> void:
 		player_facing_row = _facing_row(player_motion_heading)
 	elif armed_motion_enabled and run.mode == Run.Mode.PLAY and run.player.hp > 0.0 \
 		and run.player.dash_time > 0.0 and not run.swing.active:
-		player_motion_heading = run.player.dash_dir.angle()
+		player_motion_heading = run._world_dir_screen_angle(run.player.dash_dir)
 	elif run.mode == Run.Mode.PLAY and not _show_attack_pose() and not run.movement_input.is_zero_approx():
 		player_motion_heading = run.movement_input.angle()
 		player_facing_row = _facing_row(player_motion_heading)
@@ -970,6 +1063,8 @@ func _update_qi_layers() -> void:
 	_assign_qi_slots(_qi_front_slots, front)
 	if _qi_sh != null:
 		_qi_sh.queue_redraw()
+	if _qi_fx != null:
+		_qi_fx.queue_redraw()
 
 
 func _assign_qi_slots(slots: Array, states: Array) -> void:
@@ -991,13 +1086,10 @@ func _qi_wave_state(wave: Run.Shot) -> Dictionary:
 		return {}
 	var age: float = m.age
 	var fade := clampf(wave.life / 0.32, 0.0, 1.0) * float(m.fade_in) * WAVE_OPACITY
-	if wave.dissipate > 0.0:
-		fade *= clampf(wave.dissipate / QI_DISSIPATE_TIME, 0.0, 1.0)       # 撞硬材质：极短消散
-	if fade <= 0.01:
-		return {}
-	var angle: float = m.angle
 	var radius: float = m.radius
 	var center: Vector2 = m.center
+	var scale := 1.0
+	var shadow := true
 	# 按 30fps tick 进度取 8 帧之一
 	var ticks: float = age * wave.max_life * 30.0
 	var frame := 0
@@ -1006,34 +1098,95 @@ func _qi_wave_state(wave: Run.Shot) -> Dictionary:
 			ticks -= float(QI_FRAME_TICKS[i])
 			frame = i + 1
 	frame = clampi(frame, 0, 7)
-	# 八分象限选图（0°=E，顺时针每 45° 一向），不旋转贴图
-	var di := int(round(fposmod(angle, TAU) / (PI * 0.25))) % 8
+	if wave.afterglow > 0.0:
+		# 残辉：消散结束后留在撞击处的月牙余辉，短暂亮起再缓慢暗下去，略向外扩
+		var ap := clampf(1.0 - wave.afterglow / QI_AFTERGLOW_TIME, 0.0, 1.0)
+		fade = QI_AFTERGLOW_ALPHA * smoothstep(0.0, 0.12, ap) * pow(1.0 - ap, 1.5)
+		frame = QI_AFTERGLOW_FRAME
+		scale = 1.16 + 0.16 * ap
+		shadow = false
+	elif wave.dissipate > 0.0:
+		# 消散动画：停在撞击处，贴图快速推进到碎散帧（6→7）+ 整体外扩 + 渐隐（另叠 _qi_fx 碎光）
+		var dp := clampf(1.0 - wave.dissipate / QI_DISSIPATE_TIME, 0.0, 1.0)
+		fade = pow(1.0 - dp, 1.35) * WAVE_OPACITY
+		frame = clampi(int(round(lerpf(float(frame), 7.0, clampf(dp * 1.45, 0.0, 1.0)))), 0, 7)
+		scale = 1.0 + 0.22 * ease(dp, 0.4)
+		shadow = dp < 0.5
+	if fade <= 0.01:
+		return {}
+	# 八分象限选图（0°=E，顺时针每 45° 一向），不旋转贴图。档位由出波时按屏幕罗盘锁定（wave.qi_di），
+	# 不再拿世界速度角去凑——玩家离屏幕中心较远时扇角补偿会把世界角推出本象限（如屏幕正下被算成 115°→选 SW）。
+	var di: int = run._wave_di(wave)
+	var sangle: float = float(di) * PI * 0.25
 	# HD-2D 下乘 near(wave.pos)，位置走 to_screen（图层的局部坐标与 battlefield 相同）
 	var k := _near(wave.pos) if cavern != null else 1.0
 	var sc := (to_screen(center) - position) if cavern != null else center
-	var size := QI3_FULL_CELL * radius * k / QI3_ARC_RADIUS_640
+	var size := QI3_FULL_CELL * radius * k / QI3_ARC_RADIUS_640 * scale
 	# —— 像素化：目标方块在画布像素里对齐到 2px 栅格 ——
-	var gt := get_global_transform_with_canvas()
-	var corner: Vector2 = gt * (sc - Vector2(size, size) * 0.5)
+	# 像素栅格直接取战场局部坐标（= 画面内容像素）；不经过 SCREEN_UV / 屏幕分辨率，
+	# PC 窗口拉伸（CANVAS_ITEMS）下渲染目标比画面大，靠屏幕像素算栅格会整块错位
+	var corner: Vector2 = sc - Vector2(size, size) * 0.5
 	var px_size: float = maxf(QI_PIXEL, roundf(size / QI_PIXEL) * QI_PIXEL)
 	var px_origin: Vector2 = (corner / QI_PIXEL).round() * QI_PIXEL
-	var local_origin: Vector2 = gt.affine_inverse() * px_origin
 	# —— 深度：用剑气本体位置（判定中心）的地图 y 与主角脚底比 ——
 	#    朝上 / 斜上（N / NW / NE）：剑气飞到主角身后，主角遮住剑气末端；
 	#    朝下 / 横向（S / SE / SW / E / W）：剑气压在主角之前
-	var dirv := Vector2.from_angle(angle)
-	var ground: Vector2 = sc + dirv * (size * 0.04) + Vector2(0.0, size * 0.27)
 	var behind: bool = float(wave.pos.y) < float(run.player.pos.y) - 4.0
 	# —— 高物遮挡：剑气的贴地点站在摆件身后时，按高物层把被挡的像素挖掉 ——
 	var cut := 0.0
 	if cavern != null and cavern.covers(wave.pos, radius * 1.2):
 		cut = QI_COVER_CUT
 	return {
-		"fade": fade, "angle": angle, "frame": frame, "di": di, "k": k, "sc": sc, "size": size, "radius": radius,
-		"behind": behind, "cut": cut,
-		"origin": local_origin, "px_origin": px_origin, "px_size": px_size,
+		"fade": fade, "angle": sangle, "frame": frame, "di": di, "k": k, "sc": sc, "size": size, "radius": radius,
+		"behind": behind, "cut": cut, "shadow": shadow,
+		"origin": px_origin, "px_origin": px_origin, "px_size": px_size,
 		"cell_origin": Vector2(float(frame % QI_COLS), float(frame / QI_COLS)) * QI3_CELL_UV,
 	}
+
+
+## 消散碎光：撞硬材质后从月牙轮廓上向外飞散的加色像素块（按 wave 位置/序号确定性生成，不占用 run 的随机数）
+func _wave_frame(wave: Run.Shot) -> int:
+	return Run.qi_frame_at(clampf(wave.max_life - wave.life, 0.0, wave.max_life))
+
+
+func _draw_qi_fx(c: CanvasItem) -> void:
+	for wave: Run.Shot in run.waves:
+		if wave.dissipate <= 0.0:
+			continue
+		var m := _wave_metrics(wave)
+		if m.is_empty():
+			continue
+		var dp := clampf(1.0 - wave.dissipate / QI_DISSIPATE_TIME, 0.0, 1.0)
+		var center: Vector2 = m.center
+		var di: int = run._wave_di(wave)
+		var sangle: float = float(di) * PI * 0.25
+		var radius: float = m.radius
+		var dir := Vector2.from_angle(sangle)
+		var tint: Color = (wave.color as Color).lerp(Color.WHITE, 0.55)
+		var k := _near(wave.pos) if cavern != null else 1.0
+		var s0: Vector2 = (to_screen(center) - position) if cavern != null else center
+		var spread := 1.0 + 0.22 * ease(dp, 0.4)
+		# 逐向轮廓（贴图格/屏幕坐标，R 单位）：碎光从月牙实际可见轮廓上飞出
+		var local := Run.qi_outline(di, _wave_frame(wave))
+		var n := local.size()
+		if n <= 0:
+			continue
+		for i in 16:
+			# 确定性随机：围绕轮廓取起点，沿径向外飞并带一点前冲/下坠
+			var rnd_a := fposmod(sin(float(i) * 12.9898 + wave.pos.x * 0.0137 + wave.pos.y * 0.0071) * 43758.5453, 1.0)
+			var rnd_b := fposmod(sin(float(i) * 78.233 + wave.pos.x * 0.0077 + wave.pos.y * 0.0191) * 15731.743, 1.0)
+			var rnd_c := fposmod(sin(float(i) * 39.346 + wave.pos.x * 0.0311 + wave.pos.y * 0.0117) * 24634.6345, 1.0)
+			var base: Vector2 = local[(i * 5) % n]
+			var out_dir := base.normalized()
+			var life_p := clampf((dp - rnd_a * 0.25) / 0.75, 0.0, 1.0)
+			if life_p <= 0.0 or life_p >= 1.0:
+				continue
+			var off: Vector2 = base * (radius * spread) + out_dir * ((8.0 + 26.0 * rnd_b) * ease(life_p, 0.55)) + dir * (10.0 * life_p) + Vector2(0.0, 6.0 * life_p * life_p)
+			var pos: Vector2 = s0 + off * k
+			pos = (pos / QI_PIXEL).round() * QI_PIXEL
+			var block: float = maxf(QI_PIXEL, roundf((5.0 - 2.0 * life_p) * k / QI_PIXEL) * QI_PIXEL)
+			var a := pow(1.0 - life_p, 1.3) * (0.55 + 0.45 * rnd_c)
+			c.draw_rect(Rect2(pos - Vector2(block, block) * 0.5, Vector2(block, block)), Color(tint, a))
 
 
 ## 发光槽绘制：图集一格（320）+ 着色器做像素块采样 / 高物遮挡 / 渐隐
@@ -1047,16 +1200,28 @@ func _draw_wave_sprite(c: CanvasItem, mat: ShaderMaterial, st: Dictionary) -> vo
 	mat.set_shader_parameter("cell_size", QI3_CELL_UV)
 	mat.set_shader_parameter("fade", float(st.fade))
 	mat.set_shader_parameter("cover_cut", float(st.cut))
+	# 高物遮挡层（over_view）是按整个画面内容画的：画布像素 → 高物层 UV
+	var cover_scale := _qi_cover_uv_scale()
+	mat.set_shader_parameter("cover_uv_scale", cover_scale)
+	mat.set_shader_parameter("cover_origin_uv", get_global_transform_with_canvas().origin * cover_scale)
 	var ss: float = st.px_size
 	var region := Rect2(st.cell_origin * QI3_SHEET_SIZE, Vector2(QI3_CELL, QI3_CELL))
 	c.draw_texture_rect_region(sheet, Rect2(st.origin, Vector2(ss, ss)), region, Color.WHITE)
 
 
 ## 阴影动画层：随帧变化的贴地柔和投影（F1 短小 → F4–F5 最长最清晰 → F6 淡散 → F8 消失）；被高物挡住的部分由着色器挖掉
+## 画面内容像素 → 高物遮挡层 UV 的比例（over_view 贴图铺满整个画面内容区域）
+func _qi_cover_uv_scale() -> Vector2:
+	var rect := get_viewport_rect().size
+	if rect.x < 1.0 or rect.y < 1.0:
+		return Vector2.ONE
+	return Vector2(1.0 / rect.x, 1.0 / rect.y)
+
+
 func _draw_wave_shadows(c: CanvasItem) -> void:
 	for wave: Run.Shot in run.waves:
 		var st := _qi_wave_state(wave)
-		if st.is_empty():
+		if st.is_empty() or not bool(st.get("shadow", true)):
 			continue
 		var frame: int = st.frame
 		var fade: float = st.fade
@@ -1071,15 +1236,22 @@ func _draw_wave_shadows(c: CanvasItem) -> void:
 		var sh_c := sc + dirv * (size * 0.04) + Vector2(0.0, size * 0.27)
 		var rx := size * 0.40 * grow
 		var ry := size * 0.115 * grow
+		var cover_scale := _qi_cover_uv_scale()
+		var cover_off: Vector2 = c.get_global_transform_with_canvas().origin
 		for ring in 9:
 			var tt := 1.0 - float(ring) / 9.0
 			var rr := 0.34 + 0.66 * tt
 			var a := sh_a * (0.08 + 0.20 * tt) * fade
 			var pts := PackedVector2Array()
+			var cols := PackedColorArray()
+			var uvs := PackedVector2Array()
 			for i in 32:
 				var ang := TAU * float(i) / 32.0
-				pts.append(sh_c + Vector2(cos(ang) * rx * rr, sin(ang) * ry * rr))
-			c.draw_colored_polygon(pts, Color(0.015, 0.022, 0.036, a))
+				var pt := sh_c + Vector2(cos(ang) * rx * rr, sin(ang) * ry * rr)
+				pts.append(pt)
+				cols.append(Color(0.015, 0.022, 0.036, a))
+				uvs.append((pt + cover_off) * cover_scale)
+			c.draw_polygon(pts, cols, uvs)
 
 
 func _blade_petal(center: Vector2, radius: float, angle: float, span: float,
@@ -1622,7 +1794,7 @@ func _draw_blink_afterimage() -> void:
 		# 主体近白偏粉，闪烁时更亮
 		draw_texture_rect(tex, dest, false, Color(1.0, 0.78, 0.76, (0.78 + 0.22 * flash) * fade))
 	else:
-		var facing := _facing_row(player.blink_dir.angle())
+		var facing := _facing_row(run._screen_angle(player.afterimage_pos, player.afterimage_pos + player.blink_dir))
 		var tint := Color(1.0, 0.42, 0.46, (0.55 + 0.45 * flash) * fade)
 		_draw_swordsman(player.afterimage_pos, facing, 0, tint)
 
@@ -1719,8 +1891,34 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 				Color("#d96970"), 2.0, true)
 		elif enemy.telegraph > 0.0:
 			draw_arc(pos, r + 7.0, 0.0, TAU, 22, Color("#fac086"), 2.0, true)
-	var tex := sheet
+	var pick := _spider_sheet_pick(enemy, hit_sheet, death_sheet, windup_sheet, attack_sheet, frames, fps, dir)
+	var tex: Texture2D = pick.tex
+	var frame: int = pick.frame
+	var tint := Color.WHITE.lerp(Data.enemy_color(enemy.type), tint_mix)
+	# 地砖偏暗：整体提亮，让蜘蛛从背景里衬出来
+	if cavern != null and enemy.type != Run.EnemyType.BOSS:
+		boost *= float(cavern.look.enemy_boost)
+	tint = Color(tint.r * boost.r, tint.g * boost.g, tint.b * boost.b, fade)
+	# 受击帧提亮一点，配合肉质受击反馈
+	if hit_flash > 0.0:
+		tint = tint.lerp(Color(1.45, 1.32, 1.18, fade), 0.35 * hit_flash)
+	# 站在高物身后时按高物层挖空（被挡的那部分交给 X 光层画白色半透明剪影）；死亡淡出的尸体同样挖空
+	if cavern != null and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
+		tint.a = SpiderArt.pack_alpha(tint.a, SpiderArt.COVERED)
+	# 烘焙帧在格子里只占约 72%，显示框放大到 body_factor × side 才和旧贴图观感相当
+	var body := side * body_factor
+	var scale := body / float(cell)
+	var source := Rect2(Vector2(frame * cell, dir * cell), Vector2(cell, cell))
+	var dest := Rect2(pos - anchor * scale, Vector2(body, body))
+	# 烘焙时已带 1px 墨线描边，这里不再额外叠偏移半透明层（BOSS 放大后会被看成残影）
+	draw_texture_rect_region(tex, dest, source, tint)
+
+## 蜘蛛八向图集这一帧用哪张表、第几帧、哪一行朝向（普通绘制与 X 光剪影共用）
+func _spider_sheet_pick(enemy: Run.Enemy, hit_sheet: Texture2D, death_sheet: Texture2D,
+		windup_sheet: Texture2D, attack_sheet: Texture2D, frames: int, fps: float, dir: int) -> Dictionary:
+	var tex: Texture2D = null
 	var frame := 0
+	var dead: bool = enemy.hp <= 0.0
 	if dead:
 		tex = death_sheet
 		var elapsed := clampf(1.0 - enemy.death / SPIDER_DEATH_TIME, 0.0, 1.0)
@@ -1760,21 +1958,23 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 		frame = clampi(int(elapsed * SPIDER_ATTACK_FRAMES), 0, SPIDER_ATTACK_FRAMES - 1)
 	elif enemy.stride > 0.12:
 		frame = int(enemy.walk_time * fps) % frames
-	var tint := Color.WHITE.lerp(Data.enemy_color(enemy.type), tint_mix)
-	# 地砖偏暗：整体提亮，让蜘蛛从背景里衬出来
-	if cavern != null and enemy.type != Run.EnemyType.BOSS:
-		boost *= float(cavern.look.enemy_boost)
-	tint = Color(tint.r * boost.r, tint.g * boost.g, tint.b * boost.b, fade)
-	# 受击帧提亮一点，配合肉质受击反馈
-	if hit_flash > 0.0:
-		tint = tint.lerp(Color(1.45, 1.32, 1.18, fade), 0.35 * hit_flash)
-	# 烘焙帧在格子里只占约 72%，显示框放大到 body_factor × side 才和旧贴图观感相当
-	var body := side * body_factor
-	var scale := body / float(cell)
-	var source := Rect2(Vector2(frame * cell, dir * cell), Vector2(cell, cell))
-	var dest := Rect2(pos - anchor * scale, Vector2(body, body))
-	# 烘焙时已带 1px 墨线描边，这里不再额外叠偏移半透明层（BOSS 放大后会被看成残影）
-	draw_texture_rect_region(tex, dest, source, tint)
+	return {"tex": tex, "frame": frame, "dir": dir}
+
+
+## BOSS 母蛛被高物挡住的部分：白色半透明剪影（X 光层），帧与普通绘制同一套选择
+func _draw_broodmother_xray(on: CanvasItem, enemy: Run.Enemy) -> void:
+	var fade := 1.0 if enemy.hp > 0.0 else clampf(enemy.death / 0.12, 0.0, 1.0)
+	var side := 2.9 * enemy.radius * (1.0 - 0.10 * (1.0 - fade))
+	var body := side * 3.0
+	var scale := body / float(BROOD_CELL)
+	var heading := enemy.facing if enemy.facing.length() > 0.1 else Vector2(0.0, 1.0)
+	var dir := posmod(roundi(heading.angle() / (TAU / 8.0)), 8)
+	var pick := _spider_sheet_pick(enemy, BROOD_HIT_SHEET, BROOD_DEATH_SHEET, BROOD_WINDUP_SHEET,
+		BROOD_ATTACK_SHEET, BROOD_FRAMES, BROOD_FPS, dir)
+	var source := Rect2(Vector2(float(pick.frame) * BROOD_CELL, float(pick.dir) * BROOD_CELL), Vector2(BROOD_CELL, BROOD_CELL))
+	var dest := Rect2(enemy.pos - BROOD_ANCHOR * scale, Vector2(body, body))
+	on.draw_texture_rect_region(pick.tex, dest, source, Color(1.0, 1.0, 1.0, fade))
+
 
 func _draw_soldier(enemy: Run.Enemy) -> bool:
 	var pos := enemy.pos
@@ -1794,8 +1994,11 @@ func _draw_soldier(enemy: Run.Enemy) -> bool:
 	var fade := 1.0 if alive else clampf(enemy.death / 0.3, 0.0, 1.0)
 	draw_ellipse_shadow(pos, r, 0.55 * fade)
 	var flash := clampf(enemy.hurt / 0.22, 0.0, 1.0) * 0.7
-	if skeleton_squad == null or not skeleton_squad.draw_enemy(self, enemy, foot,
-		Color(1.0 + flash, 1.0 + flash, 1.0 + flash, fade)):
+	# 站在高物身后时把透明度打包成「按高物层挖空」的编码（着色器里只留没被挡的像素），不再整只画在柱子上面
+	var soldier_tint := Color(1.0 + flash, 1.0 + flash, 1.0 + flash, fade)
+	if cavern != null and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
+		soldier_tint.a = SpiderArt.pack_alpha(fade, SpiderArt.COVERED)
+	if skeleton_squad == null or not skeleton_squad.draw_enemy(self, enemy, foot, soldier_tint):
 		return false
 	if alive and enemy.hp < enemy.max_hp:
 		var bar := Rect2(pos + Vector2(-r, -74), Vector2(r * 2, 3))
@@ -1931,7 +2134,7 @@ func _draw_pickup(pickup: Dictionary) -> void:
 				draw_arc(pos + Vector2(0, bob), 27.0, 0.0, TAU, 32, Color("#8fe4d6"), 2, true)
 		else:
 			_draw_item_icon(item, pos + Vector2(0, bob), 42.0)
-			if item >= 0 and run.player.coins >= pickup.price:
+			if item >= 0 and run.player.coins >= pickup.price and not (str(Data.item(item).id) == Run.BLOOD_VIAL and run.player.hp >= run.player.max_hp):
 				draw_arc(pos + Vector2(0, bob), 25.0, 0.0, TAU, 32, Color("#edc581"), 2, true)
 	if pos.distance_to(run.player.pos) > 92:
 		return
@@ -2034,7 +2237,21 @@ func _draw_smoke_fx() -> void:
 		Rect2(col * SMOKE_FX_CELL, row * SMOKE_FX_CELL, SMOKE_FX_CELL, SMOKE_FX_CELL))
 
 
+## 血瓶图标：红玻璃小瓶 + 软木塞，不使用道具图集
+func _draw_blood_vial_icon(pos: Vector2, size: float) -> void:
+	var s := size
+	draw_circle(pos + Vector2(0, s * 0.10), s * 0.30, Color("#160f17"))
+	draw_circle(pos + Vector2(0, s * 0.10), s * 0.25, Color("#c8323f"))
+	draw_circle(pos + Vector2(0, s * 0.12), s * 0.17, Color("#e6545c"))
+	draw_circle(pos + Vector2(-s * 0.07, s * 0.03), s * 0.055, Color("#ffb3b8"))
+	draw_rect(Rect2(pos.x - s * 0.075, pos.y - s * 0.30, s * 0.15, s * 0.16), Color("#e7dcc6"))
+	draw_rect(Rect2(pos.x - s * 0.11, pos.y - s * 0.36, s * 0.22, s * 0.08), Color("#8a5a3a"))
+
+
 func _draw_item_icon(item: int, pos: Vector2, size: float) -> void:
+	if item >= 0 and item < Data.items().size() and str(Data.item(item).id) == Run.BLOOD_VIAL:
+		_draw_blood_vial_icon(pos, size)
+		return
 	if item < 0 and PICKUP_ART.has(item):
 		var source := Rect2(Vector2(PICKUP_ART[item]) * 64.0, Vector2.ONE * 64.0)
 		draw_texture_rect_region(ATLAS, Rect2(pos - Vector2.ONE * size * 0.5, Vector2.ONE * size), source)

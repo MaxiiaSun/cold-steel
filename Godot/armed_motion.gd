@@ -263,7 +263,7 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 				playback = 1.0 - (u - 0.72) / 0.28
 		elif dodging:
 			clip = DODGE
-			_heading = run.player.dash_dir.angle()
+			_heading = run._world_dir_screen_angle(run.player.dash_dir)
 			playback = 1.0 - run.player.dash_time / Run.DASH_DURATION
 		else:
 			clip = HURT
