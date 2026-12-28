@@ -32,11 +32,11 @@ func base_at(at: Vector2) -> Transform2D:
 	return Transform2D(0.0, Vector2(zoom, zoom), 0.0, field.to_screen(at) - (field.position if field.cavern != null else Vector2.ZERO))
 
 
-## 同上，但固定 2 倍、对齐屏幕像素：真像素只有整数倍才每个点一样大，所以不随远近缩放
-func grid_at(at: Vector2) -> Transform2D:
+## 同上，但固定 dot 倍（1 点合几个游戏单位）、对齐屏幕像素：真像素只有整数倍才每个点一样大，所以不随远近缩放
+func grid_at(at: Vector2, dot := 2.0) -> Transform2D:
 	var origin := base_at(at).origin
 	var screen: Transform2D = field.get_global_transform_with_canvas()
-	return Transform2D(0.0, Vector2(2.0, 2.0), 0.0, screen.affine_inverse() * (screen * origin).round())
+	return Transform2D(0.0, Vector2(dot, dot), 0.0, screen.affine_inverse() * (screen * origin).round())
 
 
 ## 画面上半边身子连腿有多宽（地图像素）

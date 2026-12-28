@@ -1,13 +1,11 @@
 class_name ReaperTroop
 extends Node2D
-## 葬刀蛛的画面：八个朝向各一副 Spine 骨架，画进离屏画布，再由 battlefield 按前后顺序贴出来。只读 run 的状态，不改玩法。
+## 骨架 Boss（葬刀蛛、负岳蛛）的画面：八个朝向各一副 Spine 骨架，画进离屏画布，再由 battlefield 按前后顺序贴出来。只读 run 的状态，不改玩法。
 ## 和蜘蛛小怪同一套真像素：画布 1 点就是成品 1 点（游戏里 2 个单位），部件已锁色板、描好墨边，取最近点、不混色，贴的时候对齐屏幕像素。
 ## 骨架要靠官方 spine-godot 扩展（Godot/bin/，不进仓库，装法见 docs/spine-runtime.md）。没装时 ready_for() 返回 false，battlefield 画回普通多边形。
 
 const VIEWS := ["E", "SE", "S", "SW", "W", "NW", "N", "NE"]      # charge_angle 从 0 起每 45° 一个
-const DIR := "res://spiders2d/reaper/"
-const SPAN := Rect2(-104.0, -92.0, 208.0, 138.0)       # 画布盖住脚下周围多大一块（骨架单位）
-const DOT := 2.0                                       # 一个像素多少游戏单位，和主角、小怪一致
+const DOT := 2.0                                       # 一个像素多少游戏单位，和主角、小怪一致；Boss 自己画多细看 reaper.dot
 const RATE := 24.0                                     # 每秒摆几次姿势。逐帧微调会让像素边闪，像素动画本来就是一格一格的
 const RATE_WALK := 16.0
 const RATE_IDLE := 10.0
@@ -32,19 +30,20 @@ const STEP_FX := "heavy_landing"                       # 单只步足落地轻�
 const SLAM_FX := "ground_slam"                         # 跃斩落地与重砸震地
 const STEP_AIR_Z := 0.45                               # 脚尖离地超过该高度（骨架单位）视为抬起
 
-static var _bones := {}                                # 朝向 → SpineSkeletonDataResource，全场共用
-static var _shades := {}                               # 动作 → 每 1/24 秒的三维关节，投影子用
-static var _loader: Thread
+static var _bones := {}                                # 骨架目录 → 朝向 → SpineSkeletonDataResource，全场共用
+static var _loaders := {}                              # 骨架目录 → 正在读它的线程
 var field: Node2D
 var sound := CombatSound.new()
 var _shows := {}                                       # 敌人 → Show
-var _bursts: Array[Dictionary] = []                    # 留在原地的震地特效：{fx, at, age}
+var colossus := ColossusLook.new()
+var _bursts: Array[Dictionary] = []                    # 留在原地的震地特效：{fx, at, offset, age, grow, over}
 var _room := -1
 var _clock := -1.0
 var _serial := 0
 
 
 class Show:
+	var enemy
 	var canvas := SubViewport.new()                    # 骨架画进来，每个点非实心即空
 	var ground := SubViewport.new()                    # 影子另画一张：要垫在所有角色脚下
 	var shade := Shade.new()
@@ -97,12 +96,13 @@ class Shade extends Node2D:
 
 func _ready() -> void:
 	add_child(sound)
+	colossus.troop = self
 
 
 func _exit_tree() -> void:
-	if _loader != null and _loader.is_started():
-		_loader.wait_to_finish()
-		_loader = null
+	for dir: String in _loaders:
+		_loaders[dir].wait_to_finish()
+	_loaders.clear()
 
 
 static func supported() -> bool:
@@ -110,17 +110,19 @@ static func supported() -> bool:
 
 
 ## 八副骨架约 0.7 秒才解析完，放到线程里，进房间不卡
-static func preload_bones() -> void:
-	if not supported() or not _bones.is_empty() or _loader != null:
+static func preload_bones(id := "spider_reaper") -> void:
+	var spec: Dictionary = DataRegistry.enemy_by_id(id).reaper
+	var dir: String = spec.bones
+	if not supported() or _bones.has(dir) or _loaders.has(dir):
 		return
-	_loader = Thread.new()
-	_loader.start(func() -> Dictionary:
+	DataRegistry.boss_shade(dir)
+	_loaders[dir] = Thread.new()
+	_loaders[dir].start(func() -> Dictionary:
 		var out := {}
-		var atlas: Resource = load(DIR + "spider_boss.atlas")
-		_shades = JSON.parse_string(FileAccess.get_file_as_string(DIR + "shade.json"))
+		var atlas: Resource = load(spec.atlas)
 		for view: String in VIEWS:
 			var data: Object = ClassDB.instantiate("SpineSkeletonDataResource")
-			data.set("skeleton_file_res", load(DIR + view + ".spine-json"))
+			data.set("skeleton_file_res", load(dir + view + ".spine-json"))
 			data.set("atlas_res", atlas)
 			data.set("default_mix", MIX)
 			if not data.call("is_skeleton_data_loaded"):
@@ -156,12 +158,16 @@ func _turn(enemy, show: Show, dt: float) -> void:
 ## 骨架摆好姿势、算出世界坐标之前插一手，把实时的晃动加到肚子上
 func _jiggle(sprite: Object, show: Show) -> void:
 	var skeleton: Object = sprite.call("get_skeleton")
+	if show.enemy.ai == "colossus":
+		colossus.paint(skeleton, show.enemy)
 	for bone: String in show.belly:
 		var off: Vector2 = show.belly[bone][0]
 		off /= 1.0 + off.length() / BELLY_MOST
 		var pose: Object = skeleton.call("find_bone", bone).call("get_pose")
 		pose.call("set_x", pose.call("get_x") + off.x)
 		pose.call("set_y", pose.call("get_y") + off.y)
+	if show.enemy.ai == "colossus":
+		colossus.stiffen(skeleton, show.enemy)
 
 
 ## 起步、急停、挨打、落地时身子晃一下。以脚下为原点歪和压，脚不离地；只动画面，不动判定
@@ -172,7 +178,7 @@ func _sway(enemy, show: Show, moved: Vector2, dt: float, landed: bool) -> void:
 	var speed := moved.x / dt
 	show.lean_speed.x -= clampf(speed - show.speed, -120.0, 120.0) * 0.012
 	var push := Vector2.ZERO
-	if show.act != "" and ReaperAi.time_of(show.act, "leap") < 0.0:       # 跃斩的惯性已经算在动画里
+	if show.act != "" and ReaperAi.time_of(show.act, "leap", ReaperAi.spec_of(enemy)) < 0.0:       # 跃斩的惯性已经算在动画里
 		push.x = -clampf(speed - show.speed, -120.0, 120.0) * 1.6
 	show.speed = speed
 	if enemy.hurt > show.hurt + 0.05:
@@ -202,19 +208,21 @@ func _process(_d: float) -> void:
 	if _room != run.room_revision:                     # 这一层有它守关就先把骨架读好，走到门口不用等
 		_room = run.room_revision
 		_bursts.clear()
-		if run.dungeon.rooms.any(func(room) -> bool: return room.guard == "spider_reaper"):
-			preload_bones()
+		for room in run.dungeon.rooms:
+			if room.guard != "" and DataRegistry.enemy_by_id(room.guard).has("reaper"):
+				preload_bones(room.guard)
 	var dt := clampf(run.time - _clock, 0.0, 0.1) if _clock >= 0.0 else 0.0   # 顿帧和暂停时画面跟着停
 	_clock = run.time
-	if _loader != null and not _loader.is_alive():
-		_bones = _loader.wait_to_finish()
-		_loader = null
+	for dir: String in _loaders.keys():
+		if not _loaders[dir].is_alive():
+			_bones[dir] = _loaders[dir].wait_to_finish()
+			_loaders.erase(dir)
 	var seen := {}
 	for enemy in run.enemies:
-		if enemy.ai == "reaper":
+		if ReaperAi.rigged(enemy):
 			seen[enemy] = true
-			preload_bones()
-			if not _bones.is_empty():
+			preload_bones(enemy.id)
+			if not _bones.get(ReaperAi.spec_of(enemy).bones, {}).is_empty():
 				if not _shows.has(enemy):
 					_shows[enemy] = _open(ReaperAi.spec_of(enemy), enemy)
 				_follow(enemy, _shows[enemy], dt)
@@ -223,26 +231,29 @@ func _process(_d: float) -> void:
 			_shows[enemy].canvas.queue_free()
 			_shows[enemy].ground.queue_free()
 			_shows.erase(enemy)
+	colossus.tick(dt)
 	_tick_bursts(dt)
 
 
 func _open(spec: Dictionary, enemy) -> Show:
 	var show := Show.new()
-	var dot: float = spec.scale / DOT
+	show.enemy = enemy
+	var dot: float = spec.scale / spec.dot
+	var span: Rect2 = spec.span
 	for view: SubViewport in [show.canvas, show.ground]:
-		view.size = Vector2i((SPAN.size * dot).ceil())
+		view.size = Vector2i((span.size * dot).ceil())
 		view.transparent_bg = true
 		view.disable_3d = true
 		view.render_target_update_mode = SubViewport.UPDATE_ONCE
 		add_child(view)
-	show.anchor = (-SPAN.position * dot).round()
+	show.anchor = (-span.position * dot).round()
 	show.shade.dot = dot
 	show.ground.add_child(show.shade)
 	var hard := ShaderMaterial.new()
-	hard.shader = preload("res://spiders2d/reaper_pixel.gdshader")
+	hard.shader = preload("res://spiders2d/colossus_pixel.gdshader") if enemy.ai == "colossus" else preload("res://spiders2d/reaper_pixel.gdshader")
 	for view: String in VIEWS:
 		var sprite: Node2D = ClassDB.instantiate("SpineSprite")
-		sprite.set("skeleton_data_res", _bones[view])
+		sprite.set("skeleton_data_res", _bones[spec.bones][view])
 		sprite.set("update_mode", MANUAL)
 		sprite.set("normal_material", hard)
 		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -257,14 +268,17 @@ func _open(spec: Dictionary, enemy) -> Show:
 
 
 ## 这一刻的三维关节；换动作的过渡里和上一个动作的姿势掺着算
-func _joints(act: String, time: float) -> Array:
-	var frames: Array = _shades.moves[act]
-	return frames[clampi(roundi(time * float(_shades.fps)), 0, frames.size() - 1)]
+func _joints(spec: Dictionary, act: String, time: float) -> Array:
+	var shades := DataRegistry.boss_shade(spec.bones)
+	var frames: Array = shades.moves[act]
+	var at := roundi(time * float(shades.fps))
+	return frames[posmod(at, frames.size()) if ReaperAi.move_of(act, spec).loop else clampi(at, 0, frames.size() - 1)]
 
 
 func _cast(show: Show, act: String, time: float) -> void:
-	var now := _joints(act, time)
-	var before := _joints(show.from_act, show.from_time) if show.from_act != "" and show.mix_age < show.mix else now
+	var spec := ReaperAi.spec_of(show.enemy)
+	var now := _joints(spec, act, time)
+	var before := _joints(spec, show.from_act, show.from_time) if show.from_act != "" and show.mix_age < show.mix else now
 	var part := clampf(show.mix_age / maxf(show.mix, 0.001), 0.0, 1.0)
 	var light := SpiderBaker.light()
 	var turn := show.facing * PI / 4.0
@@ -292,7 +306,7 @@ func _cast(show: Show, act: String, time: float) -> void:
 ## 现在该播哪个动作；出招和死亡按规则的秒数播，走路按实际走速播，脚才不打滑
 func _follow(enemy, show: Show, dt: float) -> void:
 	var spec := ReaperAi.spec_of(enemy)
-	var moves: Dictionary = DataRegistry.spider_boss().moves
+	var moves := DataRegistry.boss_moves(spec.moves)
 	var moved: Vector2 = enemy.pos - show.pos
 	if dt > 0.0:
 		show.pace = lerpf(show.pace, ReaperAi.to_ground(moved, spec).length() / dt, 1.0 - exp(-12.0 * dt))
@@ -359,11 +373,12 @@ func _follow(enemy, show: Show, dt: float) -> void:
 	var track: Object = state.call("get_track", 0)
 	track.call("set_track_time", maxf(time - step, 0.0))
 	sprite.call("update_skeleton", step)
-	var land := ReaperAi.time_of(act, "land")
+	var land := ReaperAi.time_of(act, "land", spec)
 	_sway(enemy, show, show.drift, show.held, land > show.posed_at and land <= time and land >= 0.0)
-	var size: float = spec.scale / DOT / float(DataRegistry.spider_boss().ppu)
-	sprite.skew = show.lean.x
-	sprite.scale = Vector2(1.0 - show.lean.y * 0.5, 1.0 + show.lean.y) * size
+	var size: float = spec.scale / spec.dot / float(DataRegistry.spider_boss().ppu)
+	var lean := show.lean * (1.0 - 0.8 * ColossusLook.hardness(enemy)) if enemy.ai == "colossus" else show.lean      # 石头不会被压扁
+	sprite.skew = lean.x
+	sprite.scale = Vector2(1.0 - lean.y * 0.5, 1.0 + lean.y) * size
 	_cast(show, act, time)
 	if enemy.hp > 0.0 and act.ends_with("walk"):
 		_check_footfalls(enemy, spec, show, act, fposmod(time, float(moves[act].seconds)))
@@ -384,13 +399,15 @@ func _sing(enemy, spec: Dictionary, move: Dictionary, before: float, now: float)
 		if e.t > before and e.t <= now:
 			if spec.sounds.has(e.name):
 				sound.follow("reaper_" + e.name, [enemy, _serial, e.t], 0.0, enemy.pos, true, spec.sounds[e.name])
-			if e.name == "land" or e.name == "slam":
-				_bursts.append({"fx": SLAM_FX, "at": enemy.pos, "offset": Vector2.ZERO, "age": 0.0})
+			if enemy.ai == "colossus":
+				colossus.cue(enemy, e.name)
+			elif e.name == "land" or e.name == "slam":
+				burst(SLAM_FX, enemy.pos)
 
 
 ## 按 shade.json 六条步行腿的真实脚尖 z 高度，在悬空落回地面的那一拍精确触发单脚轻震
 func _check_footfalls(enemy, spec: Dictionary, show: Show, act: String, time: float) -> void:
-	var joints := _joints(act, time)
+	var joints := _joints(spec, act, time)
 	var turn := show.facing * PI / 4.0
 	var dot: float = spec.scale / DOT
 	for leg in 6:
@@ -399,8 +416,13 @@ func _check_footfalls(enemy, spec: Dictionary, show: Show, act: String, time: fl
 		var airborne := tip.z > STEP_AIR_Z
 		if show.leg_air[leg] and not airborne:
 			var off := (Vector2(tip.x, tip.y).rotated(turn) * Vector2(1.0, TILT) * dot).round()
-			_bursts.append({"fx": STEP_FX, "at": enemy.pos, "offset": off, "age": 0.0})
+			burst(STEP_FX, enemy.pos, 1.0, off)
 		show.leg_air[leg] = airborne
+
+
+## 在地上放一个特效，放完自己没。grow 放大几倍，offset 是画面上的像素，over 盖在角色上面
+func burst(fx: String, at: Vector2, grow := 1.0, offset := Vector2.ZERO, over := false) -> void:
+	_bursts.append({"fx": fx, "at": at, "offset": offset, "age": 0.0, "grow": grow, "over": over})
 
 
 func _tick_bursts(dt: float) -> void:
@@ -408,25 +430,48 @@ func _tick_bursts(dt: float) -> void:
 		return
 	var troop = field.spiders if field != null else null
 	for i in range(_bursts.size() - 1, -1, -1):
-		var burst := _bursts[i]
-		burst.age += dt
-		if burst.age >= CombatFx.seconds_of(burst.fx):
+		var row := _bursts[i]
+		row.age += dt
+		if row.age >= CombatFx.seconds_of(row.fx):
 			_bursts.remove_at(i)
 			continue
 		if troop != null:
-			troop.under.put(burst.fx, troop.grid_at(burst.at) * Transform2D(0.0, burst.offset), Vector2.RIGHT, burst.age, 1.0, troop.blur_at(burst.at))
+			(troop.over if row.over else troop.under).put(row.fx, troop.grid_at(row.at) * Transform2D(0.0, Vector2.ONE * row.grow, 0.0, row.offset), Vector2.RIGHT, row.age, 1.0, troop.blur_at(row.at))
 
 
 ## 由 battlefield._draw 叫。对齐像素、提亮都和小怪一样；只是不跟着远近虚化：它是这一场的主角，要一直看得清
 func draw_enemy(on: CanvasItem, enemy) -> void:
 	var gain := float(field.cavern.look.enemy_boost) if field.cavern != null else 1.0
 	gain *= 1.0 + 0.5 * clampf(enemy.hurt / 0.22, 0.0, 1.0)
-	_stamp(on, enemy, _shows[enemy].canvas, Color(gain, gain, gain, _alpha(enemy)))
+	var tint := Color(gain, gain, gain, _alpha(enemy))
+	if enemy.ai != "colossus":
+		_stamp(on, enemy, _shows[enemy].canvas, tint)
+		return
+	colossus.draw_held(on, enemy, true)
+	if not ColossusAi.buried(enemy):
+		var view: SubViewport = _shows[enemy].canvas
+		var cut := ColossusLook.cut_of(enemy, view.size, _shows[enemy].anchor)
+		if cut.is_empty():
+			_stamp(on, enemy, view, tint)
+		else:                                          # 只贴洞口以上的部分
+			var uvs := PackedVector2Array()
+			for point in cut:
+				uvs.append((point + _shows[enemy].anchor) / Vector2(view.size))
+			on.draw_set_transform_matrix(field.spiders.grid_at(enemy.pos, ReaperAi.spec_of(enemy).dot))
+			on.draw_colored_polygon(cut, tint, uvs, view.get_texture())
+	colossus.draw_held(on, enemy, false)
+
+
+## 在天上飞的石头，盖在所有角色上面
+func draw_rocks(on: CanvasItem) -> void:
+	colossus.draw_rocks(on)
 
 
 ## 影子，在任何角色之前画
 func draw_shades(on: CanvasItem) -> void:
 	for enemy in _shows:
+		if enemy.ai == "colossus" and (ColossusAi.buried(enemy) or enemy.act in ColossusAi.PEEK):   # 在土里
+			continue
 		var alpha := SpiderTroop.SHADE * _alpha(enemy)
 		_stamp(on, enemy, _shows[enemy].ground, Color(0.0, 0.0, 0.0, SpiderArt.pack_alpha(alpha, 0.6) if field.cavern != null and field.cavern.fplus else alpha))
 
@@ -438,13 +483,16 @@ func _alpha(enemy) -> float:
 func _stamp(on: CanvasItem, enemy, view: SubViewport, tint: Color) -> void:
 	var pad := Vector2.ONE * SpiderArt.SOFT_PAD if tint.a > 1.5 else Vector2.ZERO
 	var size := Vector2(view.size) + pad * 2.0
-	on.draw_set_transform_matrix(field.spiders.grid_at(enemy.pos))
+	on.draw_set_transform_matrix(field.spiders.grid_at(enemy.pos, ReaperAi.spec_of(enemy).dot))
 	on.draw_texture_rect_region(view.get_texture(), Rect2(-_shows[enemy].anchor - pad, size), Rect2(-pad, size), tint)
 
 
 ## 地上的预警：形状就是判定范围，越填越满；判定打开的瞬间变红
 func draw_marks(on: Node2D) -> void:
+	colossus.draw_rock_marks(on)
 	for enemy in field.run.enemies:
+		if enemy.ai == "colossus" and enemy.hp > 0.0 and enemy.act != "":
+			colossus.draw_marks(on, enemy)
 		if enemy.ai != "reaper" or enemy.hp <= 0.0 or enemy.act == "":
 			continue
 		var spec := ReaperAi.spec_of(enemy)
@@ -479,14 +527,21 @@ func draw_marks(on: Node2D) -> void:
 			on.draw_colored_polygon(fill, Color(spec.warn, 0.08))
 			on.draw_polyline(ring, Color(spec.warn, 0.42), 1.5)
 		var full := _outline(mark, enemy.charge_angle, spec, at, 1.0)
-		if mark.name == "hit_on":
-			on.draw_colored_polygon(full, Color(spec.hot, 0.30))
-		else:
-			var k := clampf((enemy.act_age - mark.t) / maxf(hot - mark.t, 0.01), 0.05, 1.0)
-			on.draw_colored_polygon(full, Color(spec.warn, 0.10))
-			on.draw_colored_polygon(_outline(mark, enemy.charge_angle, spec, at, k), Color(spec.warn, 0.16))
-		full.append(full[0])
-		on.draw_polyline(full, Color(spec.hot if mark.name == "hit_on" else spec.warn, 0.6), 1.5)
+		var k := clampf((enemy.act_age - mark.t) / maxf(hot - mark.t, 0.01), 0.05, 1.0)
+		paint_mark(on, full, _outline(mark, enemy.charge_angle, spec, at, k), spec, mark.name == "hit_on")
+
+
+## 所有 Boss 的预警都这么画：full 是判定范围，filled 从中间往外铺满它；hit 是判定打开的那一刻，整块变红
+static func paint_mark(on: Node2D, full: PackedVector2Array, filled: PackedVector2Array, spec: Dictionary, hit: bool) -> void:
+	if hit:
+		on.draw_colored_polygon(full, Color(spec.hot, 0.30))
+	else:
+		on.draw_colored_polygon(full, Color(spec.warn, 0.10))
+		if not filled.is_empty():
+			on.draw_colored_polygon(filled, Color(spec.warn, 0.16))
+	var edge := full.duplicate()
+	edge.append(full[0])
+	on.draw_polyline(edge, Color(spec.hot if hit else spec.warn, 0.6), 1.5)
 
 
 func _outline(shape: Dictionary, angle: float, spec: Dictionary, at: Vector2, k: float) -> PackedVector2Array:

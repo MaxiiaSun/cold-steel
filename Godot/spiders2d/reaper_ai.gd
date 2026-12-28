@@ -18,8 +18,14 @@ static func spec_of(enemy) -> Dictionary:
 	return DataRegistry.enemy(enemy.type).reaper
 
 
-static func move_of(act: String) -> Dictionary:
-	return DataRegistry.spider_boss().moves[act]
+## 用 Spine 骨架、分部位挨打的 Boss：葬刀蛛和负岳蛛（colossus_ai.gd）
+static func rigged(enemy) -> bool:
+	return enemy.ai == "reaper" or enemy.ai == "colossus"
+
+
+## 不给 spec 就查葬刀蛛的时间表
+static func move_of(act: String, spec := {}) -> Dictionary:
+	return DataRegistry.boss_moves(spec.get("moves", "spider_boss.json"))[act]
 
 
 static func to_ground(v: Vector2, spec: Dictionary) -> Vector2:
@@ -32,7 +38,7 @@ static func to_map(v: Vector2, spec: Dictionary) -> Vector2:
 
 ## 二阶段换成带毒、加快的那一套
 static func act_for(enemy, act: String) -> String:
-	return "p2_" + act if enemy.raged and DataRegistry.spider_boss().moves.has("p2_" + act) else act
+	return "p2_" + act if enemy.raged and DataRegistry.boss_moves(spec_of(enemy).moves).has("p2_" + act) else act
 
 
 static func holding(enemy) -> bool:
@@ -133,8 +139,8 @@ static func _rest(run, enemy, spec: Dictionary) -> void:
 
 
 ## 这个动作里某个事件的时刻，没有就是 -1
-static func time_of(act: String, event: String) -> float:
-	for e: Dictionary in move_of(act).events:
+static func time_of(act: String, event: String, spec := {}) -> float:
+	for e: Dictionary in move_of(act, spec).events:
 		if e.name == event:
 			return e.t
 	return -1.0
@@ -214,10 +220,7 @@ static func _slam_wave(run, enemy, spec: Dictionary, center: Vector2) -> void:
 	if float(wave.get("shake_scale", 0.0)) > 0.0:
 		run.camera_shake.emit(Vector2.DOWN, float(wave.shake_scale), float(wave.get("shake_duration", 0.25)))
 	var player = run.player
-	if player.hp <= 0.0 or player.held or player.invulnerable > 0.0 or player.stealth_time > 0.0:
-		return
-	var ground := to_ground(player.pos - center, spec)
-	if ground.length() > float(wave.radius) + run.PLAYER_RADIUS:
+	if not _wave_reaches(run, spec, center, float(wave.radius)):
 		return
 	var mult := float(wave.damage)
 	if enemy.act != "phase2_enter":
@@ -231,10 +234,23 @@ static func _slam_wave(run, enemy, spec: Dictionary, center: Vector2) -> void:
 						break
 				mult = maxf(mult, hit_dmg)
 				break
+	_wave_strike(run, enemy, spec, wave, center, mult, spec.ailment if enemy.raged else "")
+
+
+## 主角在不在这一圈里、挡不挡得住（闪避、受击保护、隐身、被钉着）
+static func _wave_reaches(run, spec: Dictionary, center: Vector2, radius: float) -> bool:
+	var player = run.player
+	if player.hp <= 0.0 or player.held or player.invulnerable > 0.0 or player.stealth_time > 0.0:
+		return false
+	return to_ground(player.pos - center, spec).length() <= radius + run.PLAYER_RADIUS
+
+
+## 震伤并从圆心往外震飞倒地
+static func _wave_strike(run, enemy, spec: Dictionary, wave: Dictionary, center: Vector2, mult: float, ailment := "") -> void:
+	var ground := to_ground(run.player.pos - center, spec)
 	var dir := ground.normalized() if not ground.is_zero_approx() else Vector2.from_angle(enemy.charge_angle)
-	var push := to_map(dir * float(wave.knock_speed), spec)
-	run.hurt_player(enemy.damage * mult, spec.ailment if enemy.raged else "")
-	run.knock_player(push, float(wave.knock_drag), float(wave.lock), float(wave.get("knockdown", 0.0)))
+	run.hurt_player(enemy.damage * mult, ailment)
+	run.knock_player(to_map(dir * float(wave.knock_speed), spec), float(wave.knock_drag), float(wave.lock), float(wave.get("knockdown", 0.0)))
 
 
 ## 跃斩：起跳前落点跟着主角，离地后就定死。落在主角身前，剪刀正好合在他身上
@@ -280,13 +296,15 @@ static func _carry(run, enemy, spec: Dictionary, move: Dictionary) -> void:
 
 
 static func has_hitzones(enemy) -> bool:
-	if enemy.ai != "reaper":
+	if not rigged(enemy):
 		return false
 	return not spec_of(enemy).get("hitzones", []).is_empty()
 
 
 static func _pose_frame(enemy) -> Array:
-	var shade := DataRegistry.reaper_shade()
+	if enemy.ai == "colossus" and ColossusAi.buried(enemy):        # 在地下：哪种刀都碰不到
+		return []
+	var shade := DataRegistry.boss_shade(spec_of(enemy).bones)
 	var moves: Dictionary = shade.get("moves", {})
 	if moves.is_empty():
 		return []
@@ -295,7 +313,7 @@ static func _pose_frame(enemy) -> Array:
 	if frames.is_empty():
 		return []
 	var fps := float(shade.get("fps", 24.0))
-	var idx := clampi(roundi(enemy.act_age * fps), 0, frames.size() - 1) if enemy.act != "" else posmod(roundi(enemy.walk_time * fps), frames.size())
+	var idx := clampi(roundi(enemy.act_age * fps), 0, frames.size() - 1) if enemy.act != "" and not move_of(act, spec_of(enemy)).loop else posmod(roundi(enemy.act_age * fps), frames.size()) if enemy.act != "" else posmod(roundi(enemy.walk_time * fps), frames.size())
 	return frames[idx]
 
 
@@ -307,7 +325,14 @@ static func _world_joint(frame: Array, index: int, enemy, spec: Dictionary) -> V
 	return enemy.pos + to_map(local.rotated(enemy.charge_angle) * float(spec.scale), spec)
 
 
-static func _pack_zone(zone: Dictionary, impact_pos: Vector2) -> Dictionary:
+## 眼下打得到的部位：负岳蛛只探头咬的时候，其余部位在土里
+static func _reachable(enemy, spec: Dictionary) -> Array:
+	return spec.hitzones.filter(func(zone: Dictionary) -> bool: return not ColossusAi.hidden(enemy, zone.id)) if enemy.ai == "colossus" else spec.hitzones
+
+
+static func _pack_zone(enemy, zone: Dictionary, impact_pos: Vector2) -> Dictionary:
+	if enemy.ai == "colossus":                         # 石甲还在不在，材质和倍率都不一样
+		return ColossusAi.zone_now(enemy, zone, impact_pos)
 	return {
 		"id": str(zone.id),
 		"name": str(zone.name),
@@ -350,7 +375,7 @@ static func hit_in_arc(enemy, origin: Vector2, angle: float, reach: float, half_
 	var scale := float(spec.scale)
 	var best_dist := INF
 	var best := {}
-	for zone: Dictionary in spec.hitzones:
+	for zone: Dictionary in _reachable(enemy, spec):
 		var r := float(zone.radius) * scale
 		if zone.shape == "point":
 			var p := _world_joint(frame, int(zone.point), enemy, spec)
@@ -360,7 +385,7 @@ static func hit_in_arc(enemy, origin: Vector2, angle: float, reach: float, half_
 				if surf < best_dist:
 					best_dist = surf
 					var impact := p + (p.direction_to(origin) * minf(r, dist) if dist > 0.001 else Vector2.ZERO)
-					best = _pack_zone(zone, impact)
+					best = _pack_zone(enemy, zone, impact)
 		elif zone.shape == "capsules":
 			for group: int in zone.groups:
 				for k in LIMB_JOINTS - 1:
@@ -374,7 +399,7 @@ static func hit_in_arc(enemy, origin: Vector2, angle: float, reach: float, half_
 							if surf < best_dist:
 								best_dist = surf
 								var impact := pt + (pt.direction_to(origin) * minf(r, dist) if dist > 0.001 else Vector2.ZERO)
-								best = _pack_zone(zone, impact)
+								best = _pack_zone(enemy, zone, impact)
 	return best
 
 
@@ -387,7 +412,7 @@ static func hit_on_segment(enemy, from_pt: Vector2, to_pt: Vector2, pad: float) 
 	var scale := float(spec.scale)
 	var best_dist := INF
 	var best := {}
-	for zone: Dictionary in spec.hitzones:
+	for zone: Dictionary in _reachable(enemy, spec):
 		var r := float(zone.radius) * scale + pad
 		var r2 := r * r
 		if zone.shape == "point":
@@ -397,7 +422,7 @@ static func hit_on_segment(enemy, from_pt: Vector2, to_pt: Vector2, pad: float) 
 				var d := from_pt.distance_to(q) - r
 				if d < best_dist:
 					best_dist = d
-					best = _pack_zone(zone, p)
+					best = _pack_zone(enemy, zone, p)
 		elif zone.shape == "capsules":
 			for group: int in zone.groups:
 				for k in LIMB_JOINTS - 1:
@@ -409,7 +434,7 @@ static func hit_on_segment(enemy, from_pt: Vector2, to_pt: Vector2, pad: float) 
 						var d := from_pt.distance_to(hit_pt) - r
 						if d < best_dist:
 							best_dist = d
-							best = _pack_zone(zone, hit_pt)
+							best = _pack_zone(enemy, zone, hit_pt)
 						continue
 					for candidate: Vector2 in [a, b, Geometry2D.get_closest_point_to_segment(from_pt, a, b), Geometry2D.get_closest_point_to_segment(to_pt, a, b)]:
 						var q := Geometry2D.get_closest_point_to_segment(candidate, from_pt, to_pt)
@@ -417,7 +442,7 @@ static func hit_on_segment(enemy, from_pt: Vector2, to_pt: Vector2, pad: float) 
 							var d := from_pt.distance_to(q) - r
 							if d < best_dist:
 								best_dist = d
-								best = _pack_zone(zone, candidate)
+								best = _pack_zone(enemy, zone, candidate)
 	return best
 
 
@@ -430,7 +455,7 @@ static func hit_in_polygons(enemy, polys: Array[PackedVector2Array], near_from: 
 	var scale := float(spec.scale)
 	var best_dist := INF
 	var best := {}
-	for zone: Dictionary in spec.hitzones:
+	for zone: Dictionary in _reachable(enemy, spec):
 		var r := float(zone.radius) * scale
 		if zone.shape == "point":
 			var p := _world_joint(frame, int(zone.point), enemy, spec)
@@ -439,7 +464,7 @@ static func hit_in_polygons(enemy, polys: Array[PackedVector2Array], near_from: 
 					var d := near_from.distance_to(p) - r
 					if d < best_dist:
 						best_dist = d
-						best = _pack_zone(zone, p)
+						best = _pack_zone(enemy, zone, p)
 					break
 		elif zone.shape == "capsules":
 			for group: int in zone.groups:
@@ -453,6 +478,6 @@ static func hit_in_polygons(enemy, polys: Array[PackedVector2Array], near_from: 
 								var d := near_from.distance_to(pt) - r
 								if d < best_dist:
 									best_dist = d
-									best = _pack_zone(zone, pt)
+									best = _pack_zone(enemy, zone, pt)
 								break
 	return best

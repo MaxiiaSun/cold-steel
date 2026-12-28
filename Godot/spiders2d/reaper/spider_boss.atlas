@@ -1,117 +1,117 @@
 spider_boss.png
-  size: 2048, 888
+  size: 2048, 848
   filter: Nearest, Nearest
 weapon_nodachi
-  bounds: 4, 4, 80, 332
+  bounds: 4, 4, 72, 324
 weapon_spear
-  bounds: 92, 4, 52, 272
+  bounds: 84, 4, 46, 266
 weapon_knight
-  bounds: 152, 4, 76, 236
+  bounds: 138, 4, 66, 228
 weapon_ring
-  bounds: 236, 4, 56, 228
+  bounds: 212, 4, 50, 222
 abdomen_NE
-  bounds: 300, 4, 236, 220
+  bounds: 270, 4, 228, 212
 abdomen_NW
-  bounds: 544, 4, 236, 220
+  bounds: 506, 4, 228, 212
 abdomen_S
-  bounds: 788, 4, 208, 212
+  bounds: 742, 4, 200, 202
 weapon_indigo
-  bounds: 1004, 4, 52, 212
+  bounds: 950, 4, 42, 202
 abdomen_N
-  bounds: 1064, 4, 208, 208
+  bounds: 1000, 4, 200, 200
 weapon_ninja
-  bounds: 1280, 4, 52, 200
+  bounds: 1208, 4, 46, 190
 weapon_tang
-  bounds: 1340, 4, 44, 196
-abdomen_SE
-  bounds: 1392, 4, 236, 188
-abdomen_SW
-  bounds: 1636, 4, 236, 188
+  bounds: 1262, 4, 36, 184
 abdomen_E
-  bounds: 4, 344, 260, 184
+  bounds: 1306, 4, 254, 180
+abdomen_SE
+  bounds: 1568, 4, 228, 180
+abdomen_SW
+  bounds: 1804, 4, 228, 180
 abdomen_W
-  bounds: 272, 344, 260, 184
+  bounds: 4, 336, 254, 180
 weapon_bone
-  bounds: 540, 344, 60, 184
+  bounds: 266, 336, 50, 178
 weapon_cleaver
-  bounds: 608, 344, 64, 180
+  bounds: 324, 336, 56, 172
 weapon_white
-  bounds: 680, 344, 32, 180
+  bounds: 388, 336, 24, 172
 weapon_broken
-  bounds: 720, 344, 60, 172
-head_N
-  bounds: 788, 344, 128, 152
+  bounds: 420, 336, 54, 166
 scythe
-  bounds: 924, 344, 292, 152
+  bounds: 482, 336, 284, 146
 scythe_tip
-  bounds: 1224, 344, 292, 152
+  bounds: 774, 336, 284, 146
 venom
-  bounds: 1524, 344, 292, 152
+  bounds: 1066, 336, 284, 146
 venom_tip
-  bounds: 4, 536, 292, 152
+  bounds: 1358, 336, 284, 146
+head_N
+  bounds: 1650, 336, 118, 144
 eyes_S
-  bounds: 304, 536, 128, 148
+  bounds: 1776, 336, 122, 138
 head_S
-  bounds: 440, 536, 128, 148
+  bounds: 1906, 336, 122, 138
 eyes_SE
-  bounds: 576, 536, 140, 140
+  bounds: 4, 524, 132, 134
 eyes_SW
-  bounds: 724, 536, 140, 140
+  bounds: 144, 524, 132, 134
 head_NE
-  bounds: 872, 536, 140, 140
+  bounds: 284, 524, 132, 134
 head_NW
-  bounds: 1020, 536, 140, 140
+  bounds: 424, 524, 132, 134
 head_SE
-  bounds: 1168, 536, 140, 140
+  bounds: 564, 524, 132, 134
 head_SW
-  bounds: 1316, 536, 140, 140
-weapon_dagger
-  bounds: 1464, 536, 48, 136
+  bounds: 704, 524, 132, 134
 hero_E
-  bounds: 1520, 536, 152, 128
+  bounds: 844, 524, 152, 128
 hero_N
-  bounds: 1680, 536, 144, 128
+  bounds: 1004, 524, 144, 128
 hero_NE
-  bounds: 1832, 536, 208, 128
+  bounds: 1156, 524, 208, 128
 hero_NW
-  bounds: 4, 696, 96, 128
+  bounds: 1372, 524, 96, 128
 hero_S
-  bounds: 108, 696, 144, 128
+  bounds: 1476, 524, 144, 128
 hero_SE
-  bounds: 260, 696, 96, 128
+  bounds: 1628, 524, 96, 128
 hero_SW
-  bounds: 364, 696, 200, 128
+  bounds: 1732, 524, 200, 128
 hero_W
-  bounds: 572, 696, 136, 128
+  bounds: 4, 666, 136, 128
+weapon_dagger
+  bounds: 148, 666, 40, 126
 spark
-  bounds: 716, 696, 113, 113
+  bounds: 196, 666, 113, 113
 eyes_E
-  bounds: 837, 696, 164, 112
+  bounds: 317, 666, 156, 106
 eyes_W
-  bounds: 1009, 696, 164, 112
+  bounds: 481, 666, 156, 106
 head_E
-  bounds: 1181, 696, 164, 112
+  bounds: 645, 666, 156, 106
 head_W
-  bounds: 1353, 696, 164, 112
-forearm
-  bounds: 1525, 696, 144, 88
+  bounds: 809, 666, 156, 106
 dust
-  bounds: 1677, 696, 146, 85
+  bounds: 973, 666, 146, 85
+forearm
+  bounds: 1127, 666, 134, 80
 arm
-  bounds: 1831, 696, 168, 64
-tibia
-  bounds: 4, 832, 140, 52
-femur
-  bounds: 152, 832, 168, 48
+  bounds: 1269, 666, 160, 54
 trail
-  bounds: 328, 832, 192, 48
-wound
-  bounds: 528, 832, 76, 48
-claw
-  bounds: 612, 832, 156, 44
-fang
-  bounds: 776, 832, 84, 44
+  bounds: 1437, 666, 192, 48
 splat
-  bounds: 868, 832, 76, 44
+  bounds: 1637, 666, 76, 44
+tibia
+  bounds: 1721, 666, 130, 44
+wound
+  bounds: 1859, 666, 70, 42
 drip
-  bounds: 952, 832, 32, 40
+  bounds: 1937, 666, 32, 40
+femur
+  bounds: 4, 802, 160, 40
+fang
+  bounds: 172, 802, 78, 36
+claw
+  bounds: 258, 802, 148, 34

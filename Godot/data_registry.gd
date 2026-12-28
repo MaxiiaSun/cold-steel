@@ -4,6 +4,16 @@ extends RefCounted
 
 const DATA_DIR := "res://data"
 
+const REAPER_BONES := "res://spiders2d/reaper/"
+## 负岳蛛数值的默认值（enemies.json 的 colossus），字段说明见 data/README.md
+const COLOSSUS_DEFAULTS := {
+	"rage_rate": 1.5, "windup_rate": 1.15, "stun_damage": 1.25, "turn": 0.34, "turn_rage": 0.06,
+	"charge": {"speed": 2400.0, "speed_rage": 2880.0, "least": 140.0, "most": 560.0, "half_width": 70.0, "damage": 0.6, "radius": 150.0},
+	"blast": {"radius": 250.0, "damage": 1.2},
+	"throw": {"flight": 0.8, "radius": 110.0, "follow": 0.7},
+	"rocks": {"count": 18.0, "count_rage": 24.0, "first": 1.3, "spread": 2.2, "warn": 1.0, "radius": 55.0, "damage": 0.5, "near": 150.0, "near_share": 0.7},
+	"burrow": {"bites": 3.0, "radius": 75.0, "damage": 0.5, "speed": 480.0, "stand": 62.0, "leap_from": 240.0, "leap_most": 480.0, "leap_radius": 150.0, "leap_damage": 1.0},
+}
 static var _loaded := false
 static var _errors := PackedStringArray()
 
@@ -26,6 +36,8 @@ static var _spawn_pool: Array[int] = []
 static var _boss_variants: Array[Dictionary] = []
 static var _spider_boss := {}
 static var _reaper_shade := {}
+static var _boss_tables := {}
+static var _boss_shades := {}
 
 static var _themes: Array[Dictionary] = []
 static var _themes_by_id: Dictionary = {}
@@ -736,12 +748,56 @@ static func reaper_shade() -> Dictionary:
 	return _reaper_shade
 
 
+## 骨架 Boss 的招式时间表（data 下的文件名）→ 动作名 → {seconds, loop, events, pace}
+static func boss_moves(file := "spider_boss.json") -> Dictionary:
+	if file == "spider_boss.json":
+		return spider_boss().get("moves", {})
+	if not _boss_tables.has(file):
+		_boss_tables[file] = _read_json(file).get("moves", {})
+	return _boss_tables[file]
+
+
+## 骨架 Boss 每帧的三维关节点；dir 是骨架目录
+static func boss_shade(dir := REAPER_BONES) -> Dictionary:
+	if dir == REAPER_BONES:
+		return reaper_shade()
+	if not _boss_shades.has(dir):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(dir + "shade.json"))
+		_boss_shades[dir] = parsed if parsed is Dictionary else {}
+	return _boss_shades[dir]
+
+
+## 负岳蛛独有的数值，缺的用默认
+static func _make_colossus(id: String, raw: Dictionary) -> Dictionary:
+	var out := {}
+	for group: String in COLOSSUS_DEFAULTS:
+		var base: Variant = COLOSSUS_DEFAULTS[group]
+		if base is Dictionary:
+			var merged: Dictionary = base.duplicate()
+			merged.merge(raw.get(group, {}), true)
+			for key: String in merged:
+				if float(merged[key]) < 0.0:
+					_errors.append("Enemy '%s' colossus %s.%s must not be negative" % [id, group, key])
+			out[group] = merged
+		else:
+			out[group] = float(raw.get(group, base))
+			if out[group] <= 0.0:
+				_errors.append("Enemy '%s' colossus %s must be positive" % [id, group])
+	for key: String in raw:
+		if not COLOSSUS_DEFAULTS.has(key):
+			_errors.append("Enemy '%s' colossus has unknown field '%s'" % [id, key])
+	if out.charge.speed <= 0.0 or out.charge.speed_rage <= 0.0 or out.throw.flight <= 0.0 or out.rocks.warn <= 0.0:
+		_errors.append("Enemy '%s' colossus speed, flight and warn must be positive" % id)
+	return out
+
+
 static func _make_reaper(id: String, raw: Dictionary) -> Dictionary:
-	var out := {"scale": 3.4, "hurt_radius": 44.0, "depth": 0.46, "near": 100.0, "rage_at": 0.5, "rage_pace": 1.0, "rage_cooldown": 1.0, "ailment": "", "heavy_stab": 1.0,
+	var out := {"moves": "spider_boss.json", "bones": REAPER_BONES, "atlas": REAPER_BONES + "spider_boss.atlas", "span": [-104.0, -92.0, 208.0, 138.0], "scale": 3.4, "dot": 2.0, "hurt_radius": 44.0, "depth": 0.46, "near": 100.0, "rage_at": 0.5, "rage_pace": 1.0, "rage_cooldown": 1.0, "ailment": "", "heavy_stab": 1.0,
 		"sidestep": 100.0, "leap_short": 60.0, "leap_most": 400.0, "warn": "#ffffff", "hot": "#ff0000", "sounds": {}}
 	out.merge(raw, true)
 	out.warn = Color(str(out.warn))
 	out.hot = Color(str(out.hot))
+	out.span = Rect2(out.span[0], out.span[1], out.span[2], out.span[3])
 	out.attacks = []
 	out.hitzones = []
 	var wave: Dictionary = raw.get("slam_wave", {})
@@ -761,8 +817,10 @@ static func _make_reaper(id: String, raw: Dictionary) -> Dictionary:
 		out["slam_wave"] = slam
 	else:
 		out["slam_wave"] = {}
-	if out.scale <= 0.0 or out.depth <= 0.0:
-		_errors.append("Enemy '%s' reaper needs a positive scale and depth" % id)
+	if boss_moves(out.moves).is_empty():
+		_errors.append("Enemy '%s' reaper has no moves in '%s'" % [id, out.moves])
+	if out.scale <= 0.0 or out.depth <= 0.0 or out.dot <= 0.0:
+		_errors.append("Enemy '%s' reaper needs a positive scale, dot and depth" % id)
 	if out.ailment != "" and not _ailments.has(out.ailment):
 		_errors.append("Enemy '%s' references unknown ailment '%s'" % [id, out.ailment])
 	for source: Dictionary in raw.get("hitzones", []):
@@ -795,13 +853,19 @@ static func _make_reaper(id: String, raw: Dictionary) -> Dictionary:
 			zone["groups"] = groups
 		else:
 			_errors.append("Enemy '%s' reaper hitzone '%s' has unknown shape '%s'" % [id, zone.id, zone.shape])
+		if source.has("stone"):                        # 这个部位外面的石甲：打空 hp 才露出血肉
+			var stone := {"hp": float(source.stone.get("hp", 0.0)), "material": str(source.stone.get("material", "stone")), "multiplier": float(source.stone.get("multiplier", 1.0))}
+			if stone.hp <= 0.0 or stone.multiplier <= 0.0 or not _materials_by_id.has(stone.material):
+				_errors.append("Enemy '%s' reaper hitzone '%s' has an invalid stone block" % [id, zone.id])
+			zone["stone"] = stone
 		out.hitzones.append(zone)
 	for source: Dictionary in raw.get("attacks", []):
 		var attack := {"act": "", "range": [0.0, 0.0], "weight": 1.0, "cooldown": 1.0, "rest": 0.0, "damage": 1.0, "rage": false}
 		attack.merge(source, true)
-		var needs: Array = {"thrust_sweep": ["thrust_sweep_L", "thrust_sweep_R"], "grab_thrust": ["grab_thrust", "grab_hit", "grab_miss"]}.get(attack.act, [attack.act])
+		var needs: Array = {"thrust_sweep": ["thrust_sweep_L", "thrust_sweep_R"], "grab_thrust": ["grab_thrust", "grab_hit", "grab_miss"],
+			"charge": ["charge_windup", "charge_run", "charge_slam"], "burrow": ["burrow_in", "burrow_bite", "burrow_bite_end", "burrow_out", "burrow_leap"]}.get(attack.act, [attack.act])
 		for act: String in needs:
-			if not spider_boss().get("moves", {}).has(act):
+			if not boss_moves(out.moves).has(act):
 				_errors.append("Enemy '%s' has unknown reaper move '%s'" % [id, act])
 		if attack.range.size() != 2 or attack.range[1] <= attack.range[0]:
 			_errors.append("Enemy '%s' attack '%s' needs a range [near, far]" % [id, attack.act])
@@ -813,6 +877,7 @@ static func _make_reaper(id: String, raw: Dictionary) -> Dictionary:
 
 static func _load_enemies() -> void:
 	_spider_boss = {}
+	_boss_tables = {}
 	_enemies.clear()
 	_enemies_by_id.clear()
 	_spawn_pool.clear()
@@ -868,6 +933,12 @@ static func _load_enemies() -> void:
 				_errors.append("Enemy '%s' uses ai 'spider' but has no spider block" % id)
 		if entry["ai"] == "reaper":
 			entry["reaper"] = _make_reaper(id, raw.get("reaper", {}))
+		if entry["ai"] == "colossus":                  # 负岳蛛：骨架、部位、招式表和葬刀蛛同一套字段，另加自己的一块
+			entry["reaper"] = _make_reaper(id, raw.get("reaper", {}))
+			entry["reaper"]["colossus"] = _make_colossus(id, raw.get("colossus", {}))
+			for zone: Dictionary in entry["reaper"].hitzones:
+				if not zone.has("stone"):
+					_errors.append("Enemy '%s' hitzone '%s' needs a stone block" % [id, zone.id])
 		if not _materials_by_id.has(entry["hit_material"]):
 			_errors.append("Enemy '%s' references unknown hit_material '%s'" % [id, entry["hit_material"]])
 		if raw.has("front"):

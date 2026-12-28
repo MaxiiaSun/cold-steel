@@ -1,0 +1,14 @@
+[remap]
+
+importer="spine.json"
+type="SpineSkeletonFileResource"
+uid="uid://bm5g4slna4wpr"
+path="res://.godot/imported/SE.spine-json-55db9683f140db4264c1e716e2fc2309.spjson"
+
+[deps]
+
+source_file="res://spiders2d/colossus/SE.spine-json"
+dest_files=["res://.godot/imported/SE.spine-json-55db9683f140db4264c1e716e2fc2309.spjson"]
+
+[params]
+

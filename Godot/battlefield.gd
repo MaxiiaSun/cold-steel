@@ -836,7 +836,7 @@ func _draw() -> void:
 	var spread: Array[Run.Enemy] = run.enemies.duplicate()
 	spread.sort_custom(func(a: Run.Enemy, b: Run.Enemy) -> bool: return a.pos.y < b.pos.y)
 	for enemy in spread:
-		if enemy.ai in ["spider", "reaper"] and enemy.pos.y > run.player.pos.y:
+		if enemy.ai in ["spider", "reaper", "colossus"] and enemy.pos.y > run.player.pos.y:
 			ahead.append(enemy)
 			continue
 		plant(enemy.pos)
@@ -856,6 +856,7 @@ func _draw() -> void:
 	for enemy in ahead:
 		plant(enemy.pos)
 		_draw_enemy(enemy)
+	reapers.draw_rocks(self)
 	plant(run.smoke_fx_pos)
 	_draw_smoke_fx()
 	plant(run.player.pos)
@@ -1809,7 +1810,7 @@ func _draw_enemy(enemy: Run.Enemy) -> void:
 	if enemy.ai == "spider":
 		spiders.draw_enemy(self, enemy)
 		return
-	if enemy.ai == "reaper" and reapers.ready_for(enemy):
+	if ReaperAi.rigged(enemy) and reapers.ready_for(enemy):
 		reapers.draw_enemy(self, enemy)
 		return
 	if run.dungeon.theme == 1 and enemy.type == Run.EnemyType.BOSS:
