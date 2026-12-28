@@ -649,6 +649,8 @@ func _current_items() -> Array[Dictionary]:
 								out.append(_item_entry(item_idx, int(counts[item_idx])))
 					else:
 						for i in Data.items().size():
+							if bool(Data.item(i).get("consumable", false)):
+								continue
 							out.append(_item_entry(i, 0))
 		1: # 传承
 			for def: Dictionary in Data.meta_nodes():
@@ -887,6 +889,8 @@ func _current_items() -> Array[Dictionary]:
 						})
 				1:
 					for i in Data.items().size():
+						if bool(Data.item(i).get("consumable", false)):
+							continue
 						out.append(_item_entry(i, 0))
 				2:
 					for ev: Dictionary in Data.events():

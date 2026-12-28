@@ -147,6 +147,9 @@ const HIT_FLASH_DURATION := 0.36
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META }
 enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON, SPIDER_BASIC, SPIDER_SILK, SPIDER_ROCK, SPIDER_FIRE, SPIDER_VENOM, SPIDER_REAPER }
 enum Pickup { TREASURE = -4, GATE = -3, CHEST = -2, REST = -1 }
+## 血瓶：商店专属消耗品（data/items.json 里 consumable=true），买下立刻回复 1 点生命，不占道具栏、不进宝箱/奇遇奖励池
+const BLOOD_VIAL := "blood_vial"
+const BLOOD_VIAL_HEAL := 1.0
 # 隐身烟雾宝物 id（data/treasures.json）
 const TREASURE_SMOKE := "invisibility_smoke"
 # 并列宝物（主动）：按 N 激活 10 秒；在主角所在位置生成幻影，按主角 0.5 秒前的移动与攻击行动，造成 20% 伤害
@@ -1558,7 +1561,9 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 			_add_pickup(Pickup.CHEST, dungeon.center())
 			_set_banner("宝箱", 1.6)
 		Dungeon.Kind.SHOP:
+			# 商店刷新池：普通道具 + 血瓶（血瓶可同时刷出多瓶，买下即回血，不进宝箱二选一 / 奇遇奖励池）
 			var pool := _item_pool()
+			pool.append(Data.item_index(BLOOD_VIAL))
 			for i in 3:
 				var item: int = pool[rng.randi_range(0, pool.size() - 1)]
 				_add_pickup(item, dungeon.center() + Vector2((i - 1) * 90, -20), Data.item(item).price)
@@ -1628,6 +1633,8 @@ func _item_pool() -> Array[int]:
 		if id == "frost_talisman" and player.branch != BRANCH_DRAGON:
 			continue
 		if id == "blood_rage_charm" and player.branch != BRANCH_DEMON:
+			continue
+		if bool(items[i].get("consumable", false)):      # 消耗品（血瓶）只进商店刷新池，不进宝箱/奇遇等奖励池
 			continue
 		var req_move: int = items[i].requires_move_index
 		if req_move >= 0 and player.level < Data.move(req_move).level:
@@ -1793,8 +1800,17 @@ func _update_pickups(buy: bool) -> void:
 			_:
 				# 商品必须靠近（SHOP_BUY_RADIUS）后按确认/购买键；轻触商品不再触发购买
 				if buy and distance < SHOP_BUY_RADIUS:
+					if _is_blood_vial(item) and player.hp >= player.max_hp:
+						notice.emit(pickup.pos, "生命已满", Color("#b4a9c1"))
+						return
 					if player.coins >= pickup.price:
 						player.coins -= pickup.price
+						if _is_blood_vial(item):
+							player.hp = minf(player.max_hp, player.hp + BLOOD_VIAL_HEAL)
+							pickups.remove_at(i)
+							save_crash_snapshot()
+							notice.emit(pickup.pos, "回复 1 点生命", Color.PALE_GREEN)
+							return
 						apply_item(item)
 						pickups.remove_at(i)
 						save_crash_snapshot()
@@ -1802,6 +1818,10 @@ func _update_pickups(buy: bool) -> void:
 					else:
 						notice.emit(pickup.pos, "金币不足", Color("#d97683"))
 					return
+
+func _is_blood_vial(item: int) -> bool:
+	return item >= 0 and item < Data.items().size() and str(Data.item(item).id) == BLOOD_VIAL
+
 
 func apply_item(item: int) -> void:
 	player.inventory.append(item)
@@ -1999,6 +2019,8 @@ func nearby_shop_pickup() -> Dictionary:
 	for pickup: Dictionary in dungeon.rooms[dungeon.index].pickups:
 		if int(pickup.item) < 0 and int(pickup.item) != Pickup.TREASURE:
 			continue
+		if int(pickup.item) >= 0 and _is_blood_vial(int(pickup.item)) and player.hp >= player.max_hp:
+			continue                                        # 满血时血瓶不弹购买键/提示
 		if int(pickup.item) == Pickup.TREASURE \
 				and has_treasure(str(Data.treasure(int(pickup.get("treasure", 0))).id)):
 			# 已永久拥有的宝物不再作为可购买商品（手机端也不弹「购买」键）

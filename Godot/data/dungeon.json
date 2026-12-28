@@ -23,7 +23,7 @@
       "floor_rules": [
         {
           "rooms": [6, 8], "grid": [5, 4], "reach": 0.65, "branch": 0.4, "loops": [0, 0],
-          "specials": {"treasure": 1, "rest": 1, "event": 1},
+          "specials": {"treasure": 1, "shop": 1, "rest": 1, "event": 1},
           "guard": "spider_reaper",
           "spawn_budget": [8, 10],
           "spawns": [

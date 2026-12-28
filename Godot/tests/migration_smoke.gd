@@ -429,7 +429,15 @@ func _test_progression() -> void:
 						treasure_slots += 1
 						treasure_ids[int(pk.treasure)] = true
 				_check(treasure_slots == 2 and treasure_ids.size() == 2, "Shop must always include two distinct treasure pickups")
-				var price: int = run.dungeon.rooms[i].pickups[1].price
+				var buy_slot := 1
+				for si in run.dungeon.rooms[i].pickups.size():
+					var pki: Dictionary = run.dungeon.rooms[i].pickups[si]
+					if int(pki.item) >= 0 and str(Data.item(int(pki.item)).id) != Run.BLOOD_VIAL:
+						buy_slot = si
+						break
+				var price: int = run.dungeon.rooms[i].pickups[buy_slot].price
+				if buy_slot != 1:                      # 让玩家站在要买的商品旁
+					run.player.pos = run.dungeon.rooms[i].pickups[buy_slot].pos + Vector2(-20, 0)
 				_step(run, false, true)
 				_check(run.player.coins == 100 - price and run.dungeon.rooms[i].pickups.size() == 4,
 					"Shop purchase should charge and consume one item")

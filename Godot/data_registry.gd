@@ -601,6 +601,7 @@ static func _load_items() -> void:
 			"color_val": Color.from_string(str(raw.get("color", "#ffffff")), Color.WHITE),
 			"requires_move": requires_move,
 			"requires_move_index": requires_move_index,
+			"consumable": bool(raw.get("consumable", false)),
 			"modifiers": modifiers,
 		}
 		if raw.has("art_cell"):

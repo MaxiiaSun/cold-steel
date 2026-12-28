@@ -1157,6 +1157,10 @@ func _draw_minimap() -> void:
 	var rooms: Array = run.dungeon.rooms
 	var seen: Dictionary = run.dungeon.seen_map()
 	var used: Rect2 = seen.area
+	# 站在 Boss 房前一间：把还没去过的下一间 Boss 房也画进小地图，标成红色
+	var next_boss: int = run.dungeon.next_boss_room()
+	if next_boss >= 0:
+		used = used.expand(rooms[next_boss].cell)
 	var small := used.size.x <= 4.0 and used.size.y <= 2.0
 	var STEP := Vector2(20, 16) if small else Vector2(15, 12)
 	var half := Vector2(5, 4) if small else Vector2(4, 3)
@@ -1166,15 +1170,26 @@ func _draw_minimap() -> void:
 	_panel(panel)
 	for link: Array in seen.links:
 		hud.draw_line(anchor + Vector2(rooms[link[0]].cell) * STEP, anchor + Vector2(rooms[link[1]].cell) * STEP, Color("#665a78"), 2)
+	var boss_dir := Vector2i.ZERO
+	if next_boss >= 0:
+		boss_dir = rooms[next_boss].cell - rooms[run.dungeon.index].cell
 	for way: Array in seen.exits:                # 没走过的门只露个头
+		if next_boss >= 0 and int(way[0]) == run.dungeon.index and Vector2(way[1]) == Vector2(boss_dir):
+			continue                              # 这扇门后就是下一间 Boss 房：整格标出来，不画门头
 		var from := anchor + Vector2(rooms[way[0]].cell) * STEP
 		hud.draw_line(from, from + Vector2(way[1]) * STEP * 0.45, Color("#665a78"), 2)
+	if next_boss >= 0:
+		hud.draw_line(anchor + Vector2(rooms[run.dungeon.index].cell) * STEP,
+			anchor + Vector2(rooms[next_boss].cell) * STEP, Color("#665a78"), 2)
 	for i: int in seen.rooms:
 		var center := anchor + Vector2(rooms[i].cell) * STEP
 		var rect := Rect2(center - half, half * 2.0)
 		hud.draw_rect(rect, ROOM_COLORS[4 if i == run.dungeon.gate else rooms[i].kind])
 		if i == run.dungeon.index:
 			hud.draw_rect(rect.grow(2), TEXT, false, 1)
+	if next_boss >= 0:                            # 下一间 Boss 房：小地图上标红
+		var boss_center := anchor + Vector2(rooms[next_boss].cell) * STEP
+		hud.draw_rect(Rect2(boss_center - half, half * 2.0), Color("#e2353f"))
 
 func _draw_moves() -> void:
 	var demon: bool = run.player.branch == Run.BRANCH_DEMON

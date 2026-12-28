@@ -2133,7 +2133,7 @@ func _draw_pickup(pickup: Dictionary) -> void:
 				draw_arc(pos + Vector2(0, bob), 27.0, 0.0, TAU, 32, Color("#8fe4d6"), 2, true)
 		else:
 			_draw_item_icon(item, pos + Vector2(0, bob), 42.0)
-			if item >= 0 and run.player.coins >= pickup.price:
+			if item >= 0 and run.player.coins >= pickup.price and not (str(Data.item(item).id) == Run.BLOOD_VIAL and run.player.hp >= run.player.max_hp):
 				draw_arc(pos + Vector2(0, bob), 25.0, 0.0, TAU, 32, Color("#edc581"), 2, true)
 	if pos.distance_to(run.player.pos) > 92:
 		return
@@ -2236,7 +2236,21 @@ func _draw_smoke_fx() -> void:
 		Rect2(col * SMOKE_FX_CELL, row * SMOKE_FX_CELL, SMOKE_FX_CELL, SMOKE_FX_CELL))
 
 
+## 血瓶图标：红玻璃小瓶 + 软木塞，不使用道具图集
+func _draw_blood_vial_icon(pos: Vector2, size: float) -> void:
+	var s := size
+	draw_circle(pos + Vector2(0, s * 0.10), s * 0.30, Color("#160f17"))
+	draw_circle(pos + Vector2(0, s * 0.10), s * 0.25, Color("#c8323f"))
+	draw_circle(pos + Vector2(0, s * 0.12), s * 0.17, Color("#e6545c"))
+	draw_circle(pos + Vector2(-s * 0.07, s * 0.03), s * 0.055, Color("#ffb3b8"))
+	draw_rect(Rect2(pos.x - s * 0.075, pos.y - s * 0.30, s * 0.15, s * 0.16), Color("#e7dcc6"))
+	draw_rect(Rect2(pos.x - s * 0.11, pos.y - s * 0.36, s * 0.22, s * 0.08), Color("#8a5a3a"))
+
+
 func _draw_item_icon(item: int, pos: Vector2, size: float) -> void:
+	if item >= 0 and item < Data.items().size() and str(Data.item(item).id) == Run.BLOOD_VIAL:
+		_draw_blood_vial_icon(pos, size)
+		return
 	if item < 0 and PICKUP_ART.has(item):
 		var source := Rect2(Vector2(PICKUP_ART[item]) * 64.0, Vector2.ONE * 64.0)
 		draw_texture_rect_region(ATLAS, Rect2(pos - Vector2.ONE * size * 0.5, Vector2.ONE * size), source)
