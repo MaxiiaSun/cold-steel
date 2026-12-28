@@ -96,16 +96,16 @@ func _go() -> void:
 		var front := _arena(Vector2(50.0 * unit, 0))
 		_play(front, "thrust_sweep_" + claw[0])
 		_check(hits.size() == 1 and hits[0] < ReaperAi.time_of("thrust_sweep_" + claw[0], "hit_off") + 0.02, "前刺 %s 正前方命中 %s" % [claw[0], str(hits)])
-	# 跃斩：落地才有伤害，落点在主角跟前
+	# 跃斩：落地瞬间震荡波即有伤害并震飞；绕到圈外背后则躲开
 	var far := _arena(Vector2(45.0 * unit, 0), _open_way(45.0 * unit))
 	var start: Vector2 = far.enemies[0].pos
 	_play(far, "leap_scissor")
-	_check(hits.size() == 1 and hits[0] > ReaperAi.time_of("leap_scissor", "land"), "跃斩命中 %s" % str(hits))
+	_check(hits.size() == 1 and hits[0] >= ReaperAi.time_of("leap_scissor", "land") - 0.02, "跃斩命中 %s" % str(hits))
 	_check(far.enemies[0].pos.distance_to(start) > (45.0 * unit - spec.leap_short) * spec.depth * 0.9, "跃斩只跳了 %.0f 像素" % far.enemies[0].pos.distance_to(start))
 	var dodge := _arena(Vector2(85.0 * unit, 0))
 	_play(dodge, "leap_scissor", func(boss: Run.Enemy) -> void:
-		if boss.act_age > ReaperAi.time_of("leap_scissor", "leap"): dodge.player.pos = boss.leap_to - (boss.leap_to - boss.leap_from).normalized() * 40.0 * unit)
-	_check(hits.is_empty(), "跃斩：绕到落点背后还是挨了 %s" % str(hits))
+		if boss.act_age > ReaperAi.time_of("leap_scissor", "leap"): dodge.player.pos = boss.leap_to - (boss.leap_to - boss.leap_from).normalized() * (spec.slam_wave.radius + 45.0))
+	_check(hits.is_empty(), "跃斩：退到落点圈外背后还是挨了 %s" % str(hits))
 	# 滞空要短，但锁定落点之后仍留得出闪避的时间
 	for act: String in ["leap_scissor", "p2_leap_scissor"]:
 		var air := ReaperAi.time_of(act, "land") - ReaperAi.time_of(act, "leap")
@@ -179,6 +179,7 @@ func _go() -> void:
 	_check(back.act == "" and back.phase == 0 and back.raged, "读档后状态不对")
 	_guards_first_floor()
 	_hitzones()
+	_slam_wave()
 	print("葬刀蛛规则：%d 项，失败 %d" % [checks, failed])
 	quit(1 if failed else 0)
 
@@ -262,3 +263,89 @@ func _guards_first_floor() -> void:
 		for depth in [1, 2]:
 			run.dungeon.generate(depth, run.rng, true)
 			_check(run.dungeon.rooms.all(func(r) -> bool: return r.guard.is_empty()), "第 %d 层不该有葬刀蛛" % (depth + 1))
+
+
+func _slam_wave() -> void:
+	var wave: Dictionary = Data.enemy(Data.enemy_index("spider_reaper")).reaper.slam_wave
+	_check(not wave.is_empty() and float(wave.radius) > 0.0 and float(wave.knock_speed) > 0.0, "slam_wave 配置缺失")
+	var r := float(wave.radius)
+	# 1. 圈内吃中震荡波并被向外震飞（且产生硬直）
+	var hit_run := _arena(Vector2(r * 0.55, 0.0), 0)
+	var before_hp := hit_run.player.hp
+	var before_pos := hit_run.player.pos
+	var knocked := false
+	var locked := false
+	var downed := false
+	var shook := []
+	hit_run.camera_shake.connect(func(dir: Vector2, sc: float, dur: float) -> void: shook.append([dir, sc, dur]))
+	var boss: Run.Enemy = hit_run.enemies[0]
+	boss.phase = 1
+	boss.act = "leap_scissor"
+	boss.act_age = 0.0
+	boss.leap_from = boss.pos
+	boss.leap_to = boss.pos
+	for i in 120:
+		hit_run.tick(DT, Vector2.ZERO, hit_run.player.pos, false, false, false, false, false, 0)
+		if hit_run.player.knock.length() > 10.0:
+			knocked = true
+		if hit_run.player.input_lock > 0.0:
+			locked = true
+		if hit_run.player.knockdown > 0.0:
+			downed = true
+		if boss.act == "":
+			break
+	var moved := hit_run.player.pos.x - before_pos.x
+	var dealt := before_hp - hit_run.player.hp
+	_check(absf(dealt - 1.5) < 0.001, "正面吃跃斩落地应优先结算横剪 1.5，实际扣血 %.2f" % dealt)
+	_check(knocked and locked and downed, "震荡波未触发击飞/硬直/倒地 knocked=%s locked=%s downed=%s" % [knocked, locked, downed])
+	_check(not shook.is_empty(), "震荡波未触发屏幕震动")
+	_check(moved > 50.0, "震荡波击飞距离不足：%.1f px" % moved)
+	_check(not hit_run.dungeon.blocks_circle(hit_run.player.pos, hit_run.PLAYER_RADIUS), "击飞后穿墙")
+	# 1b. 背面在震荡波圈内但不在横剪扇形内：只吃震荡波 0.5 并被震飞
+	var back_run := _arena(Vector2(-r * 0.55, 0.0), 0)
+	var back_hp := back_run.player.hp
+	var back_boss: Run.Enemy = back_run.enemies[0]
+	back_boss.phase = 1
+	back_boss.act = "leap_scissor"
+	back_boss.act_age = ReaperAi.time_of("leap_scissor", "land") - DT * 0.5
+	back_boss.leap_from = back_boss.pos
+	back_boss.leap_to = back_boss.pos
+	back_run.tick(DT, Vector2.ZERO, back_run.player.pos, false, false, false, false, false, 0)
+	_check(absf((back_hp - back_run.player.hp) - 0.5) < 0.001 and back_run.player.knock.x < -10.0, "背面圈内应结算震荡波 0.5 并向后震飞")
+	# 2. 无敌帧可躲过震荡波（不扣血不击飞）
+	var ifr := _arena(Vector2(r * 0.5, 0.0), 0)
+	var ifr_pos := ifr.player.pos
+	var ifr_boss: Run.Enemy = ifr.enemies[0]
+	ifr_boss.phase = 1
+	ifr_boss.act = "leap_scissor"
+	ifr_boss.act_age = ReaperAi.time_of("leap_scissor", "land") - DT * 0.5
+	ifr_boss.leap_from = ifr_boss.pos
+	ifr_boss.leap_to = ifr_boss.pos
+	ifr.player.invulnerable = 0.5
+	ifr.tick(DT, Vector2.ZERO, ifr.player.pos, false, false, false, false, false, 0)
+	_check(ifr.player.hp == ifr.player.max_hp and ifr.player.knock.is_zero_approx() and ifr.player.pos.distance_to(ifr_pos) < 0.1, "无敌帧没躲过震荡波")
+	# 3. 圈外不受影响
+	var out_run := _arena(Vector2(r + 45.0, 0.0), 0)
+	var out_boss: Run.Enemy = out_run.enemies[0]
+	out_boss.phase = 1
+	out_boss.act = "leap_scissor"
+	out_boss.act_age = ReaperAi.time_of("leap_scissor", "land") - DT * 0.5
+	out_boss.leap_from = out_boss.pos
+	out_boss.leap_to = out_boss.pos
+	out_run.tick(DT, Vector2.ZERO, out_run.player.pos, false, false, false, false, false, 0)
+	_check(out_run.player.hp == out_run.player.max_hp and out_run.player.knock.is_zero_approx(), "圈外也被震荡波击中")
+	# 4. phase2_enter 咆哮砸地同样震飞，death 砸地不震人
+	var p2 := _arena(Vector2(r * 0.5, 0.0), 0, true)
+	var p2_boss: Run.Enemy = p2.enemies[0]
+	p2_boss.phase = 1
+	p2_boss.act = "phase2_enter"
+	p2_boss.act_age = ReaperAi.time_of("phase2_enter", "slam") - DT * 0.5
+	p2.tick(DT, Vector2.ZERO, p2.player.pos, false, false, false, false, false, 0)
+	_check(p2.player.hp < p2.player.max_hp and p2.player.knock.length() > 10.0, "phase2_enter 砸地没震飞主角")
+	var die_run := _arena(Vector2(r * 0.5, 0.0), 0)
+	var die_boss: Run.Enemy = die_run.enemies[0]
+	die_boss.phase = 1
+	die_boss.act = "death"
+	die_boss.act_age = ReaperAi.time_of("death", "slam") - DT * 0.5
+	die_run.tick(DT, Vector2.ZERO, die_run.player.pos, false, false, false, false, false, 0)
+	_check(die_run.player.hp == die_run.player.max_hp and die_run.player.knock.is_zero_approx(), "death 砸地不该震伤主角")

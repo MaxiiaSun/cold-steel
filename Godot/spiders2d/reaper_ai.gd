@@ -157,6 +157,11 @@ static func _perform(run, enemy, spec: Dictionary, dt: float) -> Vector2:
 		match e.name:
 			"hit_on":
 				enemy.fired = false
+			"land":
+				_slam_wave(run, enemy, spec, enemy.leap_to)
+			"slam":
+				if act == "phase2_enter":
+					_slam_wave(run, enemy, spec, enemy.pos)
 			"stab":
 				run.gore_player(enemy.damage * attack.damage * (spec.heavy_stab if e.get("heavy", false) else 1.0), spec.ailment)
 			"dropped":
@@ -198,6 +203,38 @@ static func _line_up(run, enemy, spec: Dictionary) -> Vector2:
 	var side := Vector2.from_angle(enemy.charge_angle).orthogonal()
 	var off: float = to_ground(run.player.pos - enemy.pos, spec).dot(side)
 	return to_map(side * clampf(off * 7.0, -spec.sidestep, spec.sidestep), spec)
+
+
+## 落地震荡波：半径按地面坐标计算（与 ground_slam 外圈一致），触发屏震，未处于无敌/隐身/被钉住的主角会被震伤并震飞倒地；
+## 若同时处于紧接着的跃斩横剪扇形内，优先按横剪伤害结算（由 0.85s 无敌保护防止后续 hit_on 重复扣血）
+static func _slam_wave(run, enemy, spec: Dictionary, center: Vector2) -> void:
+	var wave: Dictionary = spec.get("slam_wave", {})
+	if wave.is_empty() or float(wave.radius) <= 0.0:
+		return
+	if float(wave.get("shake_scale", 0.0)) > 0.0:
+		run.camera_shake.emit(Vector2.DOWN, float(wave.shake_scale), float(wave.get("shake_duration", 0.25)))
+	var player = run.player
+	if player.hp <= 0.0 or player.held or player.invulnerable > 0.0 or player.stealth_time > 0.0:
+		return
+	var ground := to_ground(player.pos - center, spec)
+	if ground.length() > float(wave.radius) + run.PLAYER_RADIUS:
+		return
+	var mult := float(wave.damage)
+	if enemy.act != "phase2_enter":
+		for e: Dictionary in move_of(enemy.act).events:
+			if e.name == "hit_on" and covers(e, player.pos, center, enemy.charge_angle, spec, run.PLAYER_RADIUS):
+				var base_act: String = enemy.act.trim_prefix("p2_")
+				var hit_dmg := float(spec.attacks[enemy.attack].damage)
+				for atk: Dictionary in spec.attacks:
+					if atk.act == base_act:
+						hit_dmg = float(atk.damage)
+						break
+				mult = maxf(mult, hit_dmg)
+				break
+	var dir := ground.normalized() if not ground.is_zero_approx() else Vector2.from_angle(enemy.charge_angle)
+	var push := to_map(dir * float(wave.knock_speed), spec)
+	run.hurt_player(enemy.damage * mult, spec.ailment if enemy.raged else "")
+	run.knock_player(push, float(wave.knock_drag), float(wave.lock), float(wave.get("knockdown", 0.0)))
 
 
 ## 跃斩：起跳前落点跟着主角，离地后就定死。落在主角身前，剪刀正好合在他身上

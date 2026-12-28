@@ -28,6 +28,9 @@ const BELLY_MOST := 40.0                               # 最多偏多少（图�
 const BELLY_HIT := 620.0                               # 挨一刀推多快
 const MANUAL := 2                                      # SpineConstant.UpdateMode_Manual
 const FADE := 0.7                                      # 尸体最后这么久淡出
+const STEP_FX := "heavy_landing"                       # 单只步足落地轻震
+const SLAM_FX := "ground_slam"                         # 跃斩落地与重砸震地
+const STEP_AIR_Z := 0.45                               # 脚尖离地超过该高度（骨架单位）视为抬起
 
 static var _bones := {}                                # 朝向 → SpineSkeletonDataResource，全场共用
 static var _shades := {}                               # 动作 → 每 1/24 秒的三维关节，投影子用
@@ -35,6 +38,7 @@ static var _loader: Thread
 var field: Node2D
 var sound := CombatSound.new()
 var _shows := {}                                       # 敌人 → Show
+var _bursts: Array[Dictionary] = []                    # 留在原地的震地特效：{fx, at, age}
 var _room := -1
 var _clock := -1.0
 var _serial := 0
@@ -67,6 +71,7 @@ class Show:
 	var lean := Vector2.ZERO                           # x 左右歪多少，y 压扁多少
 	var lean_speed := Vector2.ZERO
 	var belly := {}                                    # 质点骨头 → [偏移, 速度]，y 朝上
+	var leg_air := [false, false, false, false, false, false]   # 六条步足上一拍是否悬空，落地瞬间在脚尖处播轻震
 
 
 ## 照主光投在地上的影子：把三维关节沿光的方向落到地面再连起来，和小怪的影子同一个算法、同样深浅
@@ -196,6 +201,7 @@ func _process(_d: float) -> void:
 		return
 	if _room != run.room_revision:                     # 这一层有它守关就先把骨架读好，走到门口不用等
 		_room = run.room_revision
+		_bursts.clear()
 		if run.dungeon.rooms.any(func(room) -> bool: return room.guard == "spider_reaper"):
 			preload_bones()
 	var dt := clampf(run.time - _clock, 0.0, 0.1) if _clock >= 0.0 else 0.0   # 顿帧和暂停时画面跟着停
@@ -217,6 +223,7 @@ func _process(_d: float) -> void:
 			_shows[enemy].canvas.queue_free()
 			_shows[enemy].ground.queue_free()
 			_shows.erase(enemy)
+	_tick_bursts(dt)
 
 
 func _open(spec: Dictionary, enemy) -> Show:
@@ -302,6 +309,11 @@ func _follow(enemy, show: Show, dt: float) -> void:
 	_turn(enemy, show, dt)
 	if show.act != act:
 		_serial += 1
+	if enemy.hp > 0.0 and act.ends_with("walk"):
+		if show.act != act:
+			show.leg_air.fill(false)
+	else:
+		show.leg_air.fill(false)
 	if act == enemy.act or enemy.hp <= 0.0:
 		_sing(enemy, spec, moves[act], show.age if show.act == act else -1.0, time)
 	show.mix_age += dt
@@ -353,6 +365,8 @@ func _follow(enemy, show: Show, dt: float) -> void:
 	sprite.skew = show.lean.x
 	sprite.scale = Vector2(1.0 - show.lean.y * 0.5, 1.0 + show.lean.y) * size
 	_cast(show, act, time)
+	if enemy.hp > 0.0 and act.ends_with("walk"):
+		_check_footfalls(enemy, spec, show, act, fposmod(time, float(moves[act].seconds)))
 	show.canvas.render_target_update_mode = SubViewport.UPDATE_ONCE
 	show.ground.render_target_update_mode = SubViewport.UPDATE_ONCE
 	show.held = 0.0
@@ -364,11 +378,43 @@ func _follow(enemy, show: Show, dt: float) -> void:
 	show.age = time
 
 
-## 招式事件对应的声音，配在 enemies.json 的 reaper.sounds
+## 招式事件对应的声音与震地特效，声音配在 enemies.json 的 reaper.sounds
 func _sing(enemy, spec: Dictionary, move: Dictionary, before: float, now: float) -> void:
 	for e: Dictionary in move.events:
-		if e.t > before and e.t <= now and spec.sounds.has(e.name):
-			sound.follow("reaper_" + e.name, [enemy, _serial, e.t], 0.0, enemy.pos, true, spec.sounds[e.name])
+		if e.t > before and e.t <= now:
+			if spec.sounds.has(e.name):
+				sound.follow("reaper_" + e.name, [enemy, _serial, e.t], 0.0, enemy.pos, true, spec.sounds[e.name])
+			if e.name == "land" or e.name == "slam":
+				_bursts.append({"fx": SLAM_FX, "at": enemy.pos, "offset": Vector2.ZERO, "age": 0.0})
+
+
+## 按 shade.json 六条步行腿的真实脚尖 z 高度，在悬空落回地面的那一拍精确触发单脚轻震
+func _check_footfalls(enemy, spec: Dictionary, show: Show, act: String, time: float) -> void:
+	var joints := _joints(act, time)
+	var turn := show.facing * PI / 4.0
+	var dot: float = spec.scale / DOT
+	for leg in 6:
+		var j := (leg * 4 + 3) * 3
+		var tip := Vector3(joints[j], joints[j + 1], joints[j + 2]) * 0.1
+		var airborne := tip.z > STEP_AIR_Z
+		if show.leg_air[leg] and not airborne:
+			var off := (Vector2(tip.x, tip.y).rotated(turn) * Vector2(1.0, TILT) * dot).round()
+			_bursts.append({"fx": STEP_FX, "at": enemy.pos, "offset": off, "age": 0.0})
+		show.leg_air[leg] = airborne
+
+
+func _tick_bursts(dt: float) -> void:
+	if _bursts.is_empty():
+		return
+	var troop = field.spiders if field != null else null
+	for i in range(_bursts.size() - 1, -1, -1):
+		var burst := _bursts[i]
+		burst.age += dt
+		if burst.age >= CombatFx.seconds_of(burst.fx):
+			_bursts.remove_at(i)
+			continue
+		if troop != null:
+			troop.under.put(burst.fx, troop.grid_at(burst.at) * Transform2D(0.0, burst.offset), Vector2.RIGHT, burst.age, 1.0, troop.blur_at(burst.at))
 
 
 ## 由 battlefield._draw 叫。对齐像素、提亮都和小怪一样；只是不跟着远近虚化：它是这一场的主角，要一直看得清
@@ -419,6 +465,19 @@ func draw_marks(on: Node2D) -> void:
 		var landing: float = ReaperAi.time_of(enemy.act, "land")
 		var at: Vector2 = enemy.leap_to if landing >= 0.0 and enemy.act_age < landing else enemy.pos
 		on.plant(at)
+		# 跃斩落地前额外画出震荡波预警圈（与 enemies.json slam_wave.radius 一致）
+		var wave: Dictionary = spec.get("slam_wave", {})
+		if landing >= 0.0 and enemy.act_age < landing and not wave.is_empty():
+			var ring := PackedVector2Array()
+			var r := float(wave.radius)
+			var k := clampf(enemy.act_age / maxf(landing, 0.01), 0.05, 1.0)
+			for i in 41:
+				ring.append(at + ReaperAi.to_map(Vector2.from_angle(TAU * i / 40.0) * r, spec))
+			var fill := PackedVector2Array()
+			for i in 40:
+				fill.append(at + ReaperAi.to_map(Vector2.from_angle(TAU * i / 40.0) * r * k, spec))
+			on.draw_colored_polygon(fill, Color(spec.warn, 0.08))
+			on.draw_polyline(ring, Color(spec.warn, 0.42), 1.5)
 		var full := _outline(mark, enemy.charge_angle, spec, at, 1.0)
 		if mark.name == "hit_on":
 			on.draw_colored_polygon(full, Color(spec.hot, 0.30))
