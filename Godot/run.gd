@@ -3034,22 +3034,29 @@ func _wave_di(wave: Shot) -> int:
 ## 剑气轮廓 → 世界坐标多边形：贴图是画在屏幕上的（格子中心 = to_screen(center)，大小按 near(wave.pos) 缩放），
 ## 所以把贴图格坐标里的轮廓逐点 get 到屏幕、再用 to_map 反投影回地面：看到哪里打到哪里。
 ## 没有 HD-2D 洞窟（非蛛巢 / 无头测试）时屏幕=世界，直接 center + 轮廓*R。
+## shrink < 1（只用于地图环境）：轮廓朝「该方向该帧实测前缘点」收拢——两翼与后缘收窄，前缘点保持原位；
+## 因为前缘点就是该 (di, frame) 沿飞行轴的最远点，收拢后任何一个点都不会比原轮廓更靠前（S/N 压扁方向也不会反而前伸）。
 func _wave_polygon(metrics: Dictionary, frame: int, di: int, wave_pos: Vector2, shrink := 1.0) -> PackedVector2Array:
 	var center: Vector2 = metrics.center
 	var radius: float = metrics.radius
 	var poly := PackedVector2Array()
-	# shrink < 1（只用于地图环境）：轮廓朝「月牙前缘内侧 1R 处」收拢——两翼与后缘明显收窄，前缘只退一点，
-	# 既不容易被身旁的石头/墙翼擦到，也不会让 wave.pos 插进墙里（测试要求贴图前缘先碰到墙）
-	var pivot := Vector2.from_angle(float(di) * PI * 0.25) * 1.0 if shrink < 1.0 else Vector2.ZERO
+	var outline := qi_outline(di, frame)
+	var pivot := Vector2.ZERO
+	if shrink < 1.0:
+		var d := Vector2.from_angle(float(di) * PI * 0.25)
+		var front := -INF
+		for p: Vector2 in outline:
+			front = maxf(front, p.dot(d))
+		pivot = d * front
 	var bf = battlefield
 	if bf != null and bf.cavern != null:
 		var k: float = bf._near(wave_pos)
 		var s0: Vector2 = bf.to_screen(center)
-		for p in qi_outline(di, frame):
+		for p: Vector2 in outline:
 			var q: Vector2 = p if shrink >= 1.0 else pivot + (p - pivot) * shrink
 			poly.append(bf.to_map(s0 + q * (radius * k)))
 	else:
-		for p in qi_outline(di, frame):
+		for p: Vector2 in outline:
 			var q: Vector2 = p if shrink >= 1.0 else pivot + (p - pivot) * shrink
 			poly.append(center + q * radius)
 	return poly

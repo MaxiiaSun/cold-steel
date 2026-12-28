@@ -498,7 +498,7 @@ func _refresh_over() -> void:
 	# 有敌人被高物挡住时，把被挡住的那部分画成白色半透明剪影（每帧重画，姿势跟着敌人走）
 	var xray := false
 	for enemy: Run.Enemy in run.enemies:
-		if enemy.hp > 0.0 and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
+		if (enemy.hp > 0.0 or enemy.death > 0.0) and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
 			xray = true
 			break
 	_xray.visible = xray
@@ -540,17 +540,24 @@ func _draw_xray() -> void:
 		return
 	var on: CanvasItem = _xray
 	for enemy: Run.Enemy in run.enemies:
-		if enemy.hp <= 0.0:
-			continue
+		if enemy.hp <= 0.0 and enemy.death <= 0.0:
+			continue                                        # 存活或正在淡出的尸体
 		if not cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
 			continue
 		_draw_enemy_xray(on, enemy)
+	on.draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
 func _draw_enemy_xray(on: CanvasItem, enemy: Run.Enemy) -> void:
+	# 和正常绘制一样先套 HD-2D 透视（plant 的同一矩阵：按 near 缩放 + to_screen 摆位）。
+	# 每次绘制都显式重设：draw_set_transform_matrix 在同一次 draw pass 里会残留到下一只怪，
+	# 而蜘蛛/葬刀蛛的 draw_xray 内部会再覆盖成各自的 grid_at，所以这里先兜底设好，骷髅 / 母蛛 / 白圆才不会被画错位置。
+	var k: float = _near(enemy.pos)
+	on.draw_set_transform_matrix(Transform2D(0.0, Vector2(k, k), 0.0, to_screen(enemy.pos) - position - enemy.pos * k))
+	var fade := 1.0 if enemy.hp > 0.0 else clampf(enemy.death / 0.3, 0.0, 1.0)
 	if enemy.ai == "soldier" and skeleton_squad != null:
 		var foot := enemy.pos + Vector2(0.0, enemy.radius * 0.6)
-		if skeleton_squad.draw_xray(on, enemy, foot, Color.WHITE):
+		if skeleton_squad.draw_xray(on, enemy, foot, Color(1.0, 1.0, 1.0, fade)):
 			return
 	if enemy.ai == "spider":
 		spiders.draw_xray(on, enemy)
@@ -561,7 +568,7 @@ func _draw_enemy_xray(on: CanvasItem, enemy: Run.Enemy) -> void:
 	if run.dungeon.theme == 1 and enemy.type == Run.EnemyType.BOSS:
 		_draw_broodmother_xray(on, enemy)
 		return
-	on.draw_circle(enemy.pos, maxf(enemy.radius, 8.0), Color.WHITE)
+	on.draw_circle(enemy.pos, maxf(enemy.radius, 8.0), Color(1.0, 1.0, 1.0, fade))
 
 func update_walk_animation(previous_room_revision: int) -> void:
 	if previous_room_revision != run.room_revision:
@@ -1894,8 +1901,8 @@ func _draw_spider_sheet(enemy: Run.Enemy, sheet: Texture2D, hit_sheet: Texture2D
 	# 受击帧提亮一点，配合肉质受击反馈
 	if hit_flash > 0.0:
 		tint = tint.lerp(Color(1.45, 1.32, 1.18, fade), 0.35 * hit_flash)
-	# 站在高物身后时按高物层挖空（被挡的那部分交给 X 光层画白色半透明剪影）
-	if not dead and cavern != null and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
+	# 站在高物身后时按高物层挖空（被挡的那部分交给 X 光层画白色半透明剪影）；死亡淡出的尸体同样挖空
+	if cavern != null and cavern.covers(enemy.pos, _enemy_cover_half(enemy)):
 		tint.a = SpiderArt.pack_alpha(tint.a, SpiderArt.COVERED)
 	# 烘焙帧在格子里只占约 72%，显示框放大到 body_factor × side 才和旧贴图观感相当
 	var body := side * body_factor

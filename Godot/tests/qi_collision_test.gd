@@ -220,6 +220,27 @@ func _test_env_shrink_not_enemy() -> void:
 	for q: Vector2 in env:
 		front_env = maxf(front_env, q.x)
 	_check(front_env > front_full - 12.0, "环境轮廓前缘不应比完整轮廓多退 12px 以上（%.1f vs %.1f）" % [front_env, front_full])
+	# 8 向 × 8 帧全量不变量：环境轮廓面积缩小，且沿飞行方向的前缘绝不能比完整轮廓更靠前（否则环境会提前撞）
+	var run_all := _flat_run()
+	var worst_over := -INF
+	var bad_area := 0
+	for dir in 8:
+		var dv := Vector2.from_angle(float(dir) * PI * 0.25)
+		for f in 8:
+			var fa := run_all._wave_polygon(m, f, dir, run_all.player.pos, 1.0)
+			var ea := run_all._wave_polygon(m, f, dir, run_all.player.pos, Run.QI_ENV_SCALE)
+			if absf(_poly_area(ea)) >= absf(_poly_area(fa)) * 0.75:
+				bad_area += 1
+			var pf := -INF
+			var pe := -INF
+			for q: Vector2 in fa:
+				pf = maxf(pf, q.dot(dv))
+			for q: Vector2 in ea:
+				pe = maxf(pe, q.dot(dv))
+			worst_over = maxf(worst_over, pe - pf)
+	_check(bad_area == 0, "8 向 × 8 帧环境轮廓面积都应 < 完整轮廓的 75%%（异常 %d 个）" % bad_area)
+	_check(worst_over <= 0.01, "8 向 × 8 帧环境轮廓沿飞行方向前缘都不得超前完整轮廓（最大超前 %.2fpx）" % worst_over)
+
 	# 找一个「完整轮廓能擦到、环境轮廓擦不到」的侧向位置放小怪：实际飞行仍必须命中（对怪判定不缩）
 	var enemy_pos := Vector2.INF
 	var radius: float = m.radius
