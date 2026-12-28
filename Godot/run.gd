@@ -792,6 +792,8 @@ class ReplayPlayer:
 	var branch := 0
 	var aim := 0.0
 	var sprinting := false
+	var knockdown := 0.0
+	var knockdown_max := 0.72
 
 class ReplaySwing:
 	var active := false
