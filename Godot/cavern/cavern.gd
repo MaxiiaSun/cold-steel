@@ -12,6 +12,7 @@ const FIRE: Shader = preload("res://town/fire.gdshader")
 const WATER: Shader = preload("res://town/river.gdshader")
 const TALL_LEAST := 26.0                         ## 画面上高过这么多像素的摆件都会挡住身后的角色
 const TALL_LAYER := 2                            ## 会挡住角色的高物额外画一遍用的渲染层
+const LIGHT_LAYERS := 1 | (1 << (TALL_LAYER - 1)) ## 灯光同时照亮主层和高物遮挡层，否则高物层会被相机 cull_mask 剔除全部光源
 const FRONT_LAYER := 3                           ## 画面最前面的洞顶垂挂物
 const ROCK_LAYER := 4                            ## 岩壁额外占的一层，只给岩面上的暗影认
 const DESIGN_HEIGHT := 600.0
@@ -70,6 +71,7 @@ func _ready() -> void:
 	_hero_light.omni_range = float(look.hero_light[2])
 	_hero_light.light_volumetric_fog_energy = 0.0
 	_hero_light.light_specular = 0.0
+	_hero_light.layers = LIGHT_LAYERS
 	add_child(_hero_light)
 	_build_dust()
 	_spores = _spore_cloud(false)
@@ -232,6 +234,7 @@ func _build_environment() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_split_1 = 0.45          # 镜头前 30 多米是空的，近的一档贴图留给主角附近
 	sun.directional_shadow_max_distance = reach + 35.0
+	sun.layers = LIGHT_LAYERS
 	add_child(sun)
 	if fplus:                                      # 与小镇同档的软阴影：半影随距离变宽
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_ULTRA)
@@ -243,6 +246,7 @@ func _build_environment() -> void:
 	fill.rotation_degrees = Vector3(-float(look.fill.pitch), float(look.fill.yaw), 0.0)
 	fill.light_volumetric_fog_energy = 0.0
 	fill.light_specular = 0.0
+	fill.layers = LIGHT_LAYERS
 	add_child(fill)
 
 
@@ -275,6 +279,7 @@ func _add_shaft(at: Vector3) -> void:
 	spot.spot_range = float(spec.height) + 5.0
 	spot.spot_attenuation = 0.4
 	spot.shadow_enabled = fplus
+	spot.layers = LIGHT_LAYERS
 	_room.add_child(spot)
 	spot.look_at_from_position(at + Vector3(-3.0, float(spec.height), -2.0), at, Vector3.RIGHT)
 
@@ -293,6 +298,7 @@ func _add_light(at: Vector2, spec: Array, phase: float) -> void:
 	o.distance_fade_shadow = reach + 14.0
 	o.distance_fade_length = 6.0
 	o.shadow_blur = 1.5
+	o.layers = LIGHT_LAYERS
 	_room.add_child(o)
 	_flicker.append({"node": o, "base": o.light_energy, "boost": 0.0, "amp": float(spec[4]), "phase": phase})
 	_lights.append({"at": at, "radius": float(spec[2]) * Dungeon.TILE_SIZE, "color": Color(spec[0]), "energy": float(spec[1]) * 0.16})
@@ -1264,7 +1270,7 @@ func _add_model(spec: Dictionary, at: Vector2, flip: bool, scale_by: float) -> v
 func _add_tall(mi: MeshInstance3D, at: Vector2, half: float, height: float) -> void:
 	var rise := height * cos(pitch) * Dungeon.TILE_SIZE
 	if rise >= TALL_LEAST:
-		talls.append({"node": mi, "at": at, "half": half * Dungeon.TILE_SIZE, "height": rise, "on": false})
+		talls.append({"node": mi, "at": at, "at_w": world(at), "top": height, "half": half * Dungeon.TILE_SIZE, "height": rise, "on": false})
 
 
 func _place(part: String, at: Vector3, yaw := 0.0, grow := 1.0) -> MeshInstance3D:
@@ -1759,7 +1765,20 @@ func covers(p: Vector2, wide: float) -> bool:
 
 func _behind(t: Dictionary, p: Vector2, wide: float) -> bool:
 	var ahead: float = t.at.y - p.y
-	return ahead > 0.0 and ahead < t.height and absf(p.x - t.at.x) < t.half + wide
+	if ahead <= 0.0:
+		return false
+	# 按透视相机射线与高物所在竖直面的交点判定，避免正交公式在柱顶附近提前关闭遮挡
+	var top: float = float(t.get("top", 0.0))
+	if top > 0.0 and camera.is_inside_tree() and camera.position.y > top + 0.1:
+		var base: Vector3 = t.at_w
+		var foot := world(p)
+		var denom := foot.z - camera.position.z
+		if base.z < camera.position.z and denom < -0.001:
+			var u := (base.z - camera.position.z) / denom
+			var y_hit := camera.position.y * (1.0 - u)
+			var x_hit := camera.position.x + (foot.x - camera.position.x) * u
+			return y_hit > 0.0 and y_hit < top and absf(x_hit - base.x) < (float(t.half) + wide) / Dungeon.TILE_SIZE
+	return ahead < float(t.height) and absf(p.x - t.at.x) < float(t.half) + wide
 
 
 func _before(t: Dictionary, p: Vector2, wide: float) -> bool:
