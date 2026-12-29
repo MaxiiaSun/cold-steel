@@ -308,12 +308,12 @@ func _test_combat() -> void:
 	_check(enemy.hp == 60.0 and run.swing.hits.size() == 1 and run.swing.direction == -1,
 		"Sweep timing or damage changed")
 
-	_check(Run.Data.moves().size() == 2, "Sword-qi move removed: base combo should be two hits")
+	_check(Run.Data.moves().size() == 3, "Base combo should keep all three melee hits")
 	run.waves.clear()
-	run.start_swing(1)
+	run.start_swing(2)
 	for i in 60:
 		run.update_swing(Run.DT)
-	_check(run.waves.is_empty(), "Sword-qi wave must no longer be emitted")
+	_check(run.waves.is_empty(), "Third melee hit must not emit a sword-qi wave")
 
 	run.enemies.clear()
 	var splitter := run.spawn_enemy(Run.EnemyType.SPLITTER, Vector2(700, 300))

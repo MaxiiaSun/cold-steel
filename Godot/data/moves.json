@@ -32,6 +32,22 @@
       "lunge": 96.0,
       "level": 1,
       "wave_release": 0.3
+    },
+    {
+      "id": "wave",
+      "name": "大劈",
+      "damage": 32.0,
+      "cooldown": 1.1,
+      "arc": 190.0,
+      "arc_offset": -15.0,
+      "reach": 64.0,
+      "push": 150.0,
+      "duration": 1.0333,
+      "contact_start": 0.6129,
+      "contact_end": 0.7097,
+      "lunge": 48.0,
+      "level": 1,
+      "wave_release": 0.5806
     }
   ]
 }

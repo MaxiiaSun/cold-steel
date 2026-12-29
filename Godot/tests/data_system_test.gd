@@ -73,7 +73,7 @@ func _test() -> void:
 		and is_equal_approx(float(Data.treasure_by_id("invisibility_smoke").cooldown), 10.0),
 		"Treasure 隐身烟雾 config values mismatch")
 	_check(Data.enemies().size() == 16, "Expected 16 enemies in enemies.json")
-	_check(Data.moves().size() == 2, "Expected 2 moves in moves.json")
+	_check(Data.moves().size() == 3, "Expected 3 moves in moves.json")
 	_check(Data.theme_count() == 7, "Expected 7 dungeon themes in dungeon.json")
 	_check(Data.materials().size() == 13, "Expected 13 materials in materials.json")
 	_check(Data.boss_variants().size() == 3, "Expected 3 boss variants in enemies.json")
@@ -100,7 +100,7 @@ func _test() -> void:
 	_check(Data.enemy_index("boss") == Run.EnemyType.BOSS, "boss index mismatch")
 	_check(Data.enemy_index("skeleton") == Run.EnemyType.SKELETON, "skeleton index mismatch")
 	_test_soldier()
-	_check(Data.move_index("wave") == -1 and Data.moves().size() == 2, "wave move should be removed: combo is two hits")
+	_check(Data.move_index("wave") == 2 and Data.moves().size() == 3, "Third combo move must be restored as a pure melee hit")
 	_check(Data.theme_boss_name(0) == "屠夫" and Data.theme_boss_name(1) == "蜘蛛母后", "boss_name mismatch")
 
 	var run := Run.new()
@@ -238,9 +238,13 @@ func _test() -> void:
 	normal_run2.meta.levels = {}
 	normal_run2.start(14)
 	normal_run2.player.branch = 0
-	normal_run2.start_swing(1)
-	_check(normal_run2.player.next_move == 0 and normal_run2.combo_move_count() == 2,
-		"Non-demon combo must stay on the base 2-move cycle")
+	normal_run2.start_swing(2)
+	_check(normal_run2.player.next_move == 0 and normal_run2.combo_move_count() == 3,
+		"Non-demon combo must stay on the base 3-move cycle")
+	normal_run2.waves.clear()
+	normal_run2.swing.elapsed = Data.move(2).duration * 0.65
+	normal_run2.update_swing(0.0)
+	_check(normal_run2.waves.is_empty(), "Restored third combo hit must not emit a sword-qi wave")
 
 	# 手机购买：轻触商品不再成交；必须靠近并触发购买输入；金币不足不扣款
 	var shop_run := Run.new()
