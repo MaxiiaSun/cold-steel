@@ -508,11 +508,20 @@ func _refresh_over() -> void:
 	if not _over.visible and not cavern.any_occluder():
 		view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
-	var size: Vector2i = get_viewport().size
+	var size := _over_view_size()
 	if view.size != size:
 		view.size = size
 	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_over.queue_redraw()
+
+## 按可见逻辑画布的宽高比计算高物层像素尺寸，避免窗口与逻辑画布比例不同（如 16:10 跑在 16:9 窗口）时拉伸错位
+func _over_view_size() -> Vector2i:
+	var rect_size := get_viewport_rect().size
+	var win_size := Vector2(get_viewport().size)
+	if rect_size.x < 1.0 or rect_size.y < 1.0 or win_size.x < 1.0 or win_size.y < 1.0:
+		return get_viewport().size
+	var fit := minf(win_size.x / rect_size.x, win_size.y / rect_size.y)
+	return Vector2i(maxi(1, roundi(rect_size.x * fit)), maxi(1, roundi(rect_size.y * fit)))
 
 func _draw_over() -> void:
 	if cavern == null:

@@ -1,5 +1,22 @@
 # 开发记录
 
+## 2026-12-29 修复蛛巢高物遮挡层发黑、比例错位与柱顶提前失效
+
+- **原因**：
+  1. `Godot/cavern/cavern.gd` 中 `_over_camera.cull_mask` 只看 `TALL_LAYER`（第 2 层），而全部 `Light3D` 默认只在第 1 层，在 Godot 4 中会被该相机剔除，导致 `over_view` 吃不到任何直接光照，石柱变成近黑剪影。
+  2. `Godot/battlefield.gd` 用物理窗口尺寸 `get_viewport().size` 设置 `over_view.size`，`_draw_over()` 却按逻辑画布 `get_viewport_rect().size` 绘制；当窗口与逻辑画布宽高比不一致（如 16:10 逻辑画布跑在 16:9 窗口）时，`over_view` 被横向压缩，靠边的柱子重影明显偏移。
+  3. `cavern.gd` 的 `_add_tall()` / `_behind()` 用正交近似 `height * cos(pitch) * TILE_SIZE` 估算遮挡范围，忽略了透视畸变，角色走到柱顶后方时提前退出遮挡，本体和影子直接浮在柱面上。
+- **改动**：
+  - `Godot/cavern/cavern.gd`：新增 `LIGHT_LAYERS := 1 | (1 << (TALL_LAYER - 1))`，给 `_hero_light`、`sun`、`fill`、`spot`（`_add_shaft`）、`o`（`_add_light`）统一设置 `layers = LIGHT_LAYERS`。
+  - `Godot/battlefield.gd`：新增 `_over_view_size()`，按可见逻辑画布与窗口的等比缩放计算 `over_view.size`，使高物层宽高比与主画面严格一致。
+  - `Godot/cavern/cavern.gd`：`_add_tall()` 记录世界基准位置 `at_w` 与高度 `top`；`_behind()` 改为按透视相机射线与高物竖直面的交点判定，无有效相机时保留原正交兜底。
+- **验证**（Godot 4.8，RTX 4080 SUPER / Vulkan Forward+）：
+  - 第 4 层母后房石柱实测：`over_view` 柱顶 RGB 由 `(0.012, 0.031, 0.043)` 恢复到 `(0.149, 0.220, 0.255)`，与主相机 `(0.137, 0.192, 0.243)` 一致。
+  - `16:10` 逻辑画布 + `16:9` 窗口（`1633×918`）左侧柱子：`over_view.size` 自动匹配为 `1469×918`，横向错位由 `31.1 px` 降为 `0.04 px`。
+  - 柱顶遮挡：`dy = -225`（脚底 `y = 203.9` 仍在柱顶 `y = 197.5` 下方）保持遮挡，`dy = -250`（`y = 185.9` 高于柱顶）正常退出遮挡。
+  - 无界面测试通过：`migration_smoke.gd`、`cavern_props_test.gd`（21 kinds）。
+- **待确认**：`front_view`（洞顶垂挂前景层）的 `_front_camera` 仍仅看 `FRONT_LAYER`，暂未改动光照掩码以保持洞顶暗角氛围。
+
 ## 2026-12-29 负岳蛛接入蛛巢第三层守关
 
 - `Godot/data/dungeon.json`：蛛巢第 3 层写上 `guard: spider_colossus`。下层之门那间只刷它一只，房间按 Boss 房的大小长，打死它才开门去第 4 层。血量和石甲按层数 ×1.76（本体 1408），伤害 ×1.24。
