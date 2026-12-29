@@ -1124,6 +1124,7 @@ static func _check_floor_rules(id: String, raw: Array) -> Array:
 			"spawn_budget": _check_spawn_budget(id, rule.get("spawn_budget", [])),
 			"spawns": _check_spawns(id, rule.get("spawns", [])),
 			"guard": _check_guard(id, str(rule.get("guard", ""))),
+			"guard_center": bool(rule.get("guard_center", false)),
 		})
 	return out
 

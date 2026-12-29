@@ -1568,7 +1568,11 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 		room.kind = Dungeon.Kind.FIGHT
 	match room.kind:
 		Dungeon.Kind.FIGHT when not room.guard.is_empty():
-			var guard := spawn_enemy(Data.enemy_index(room.guard) as EnemyType, _boss_position(player.pos))
+			# 走得慢的守在正中，进门就够得着；其余站到离门最远处（主角已经在正中时也是）
+			var post := dungeon.center()
+			if not Data.theme_floor_rule(dungeon.theme, dungeon.depth).guard_center or post.distance_to(player.pos) < 300.0:
+				post = _boss_position(player.pos)
+			var guard := spawn_enemy(Data.enemy_index(room.guard) as EnemyType, post)
 			guard.display_name = Data.enemy(guard.type).name
 			_set_banner(guard.display_name, 2.2)
 		Dungeon.Kind.START, Dungeon.Kind.FIGHT:

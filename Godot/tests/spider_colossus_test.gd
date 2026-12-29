@@ -76,6 +76,7 @@ func _go() -> void:
 	_save()
 	_bare_speed()
 	_brawl()
+	_guards_third_floor()
 	print("负岳蛛规则：%d 项，失败 %d" % [checks, failed])
 	quit(1 if failed > 0 else 0)
 
@@ -448,3 +449,46 @@ func _brawl() -> void:
 		_check(not run.dungeon.blocks_circle(boss.pos, boss.radius * 0.5), "卡进墙里 %s %s" % [boss.act, boss.pos]) if i % 30 == 0 and boss.act != "charge_run" else null
 	for act in ["charge_slam", "rock_throw", "quake_leap", "shed", "burrow_in"]:
 		_check(used.has(act), "一分钟里没用过 %s" % act)
+
+
+## 蛛巢第三层：下层之门那间由它守着，打死才开门
+func _guards_third_floor() -> void:
+	for seed_value in 6:
+		var run := Run.new()
+		run.meta.persist = false
+		run.start(300 + seed_value, 1)
+		run._start_floor(2)
+		var maze := run.dungeon
+		_check(range(maze.rooms.size()).filter(func(i: int) -> bool: return not maze.rooms[i].guard.is_empty()) == [maze.gate], "第三层守关的只能是门那间")
+		var side: Vector2i = maze.rooms[maze.rooms[maze.gate].links[0]].cell - maze.rooms[maze.gate].cell
+		run._enter_room(maze.gate, maze.center(maze.gate))
+		run.player.pos = maze.door_bounds(side).get_center() - Vector2(side) * 70.0
+		run.enemies.clear()                            # 从门口走进来再刷一次，位置才是真的
+		maze.rooms[maze.gate].spawned = false
+		run._enter_room(maze.gate, run.player.pos)
+		_check(run.enemies.size() == 1 and run.enemies[0].id == "spider_colossus", "第三层门那间应当只有负岳蛛")
+		var boss: Run.Enemy = run.enemies[0]
+		_check(boss.display_name == "负岳蛛" and not maze.blocks_circle(boss.pos, boss.radius) and boss.pos.distance_to(run.player.pos) > 300.0, "负岳蛛站的地方不对 %s" % boss.pos)
+		_check(boss.pos == maze.center(), "负岳蛛应当守在房间正中")
+		_check(boss.max_hp > float(Data.enemy(boss.type).hp) * 1.5 and is_equal_approx(boss.armor.head, ColossusAi.armor_full(boss, ReaperAi.spec_of(boss).hitzones[0])), "血量和石甲没跟着层数涨")
+		var hurt := false
+		for i in 60 * 15:                              # 主角站在门口不动，它得打得过来
+			var before: float = 3.0
+			run.player.hp = before
+			run.tick(DT, Vector2.ZERO, boss.pos, false, false, false, false, false, 0)
+			hurt = hurt or run.player.hp < before
+			if not maze.bounds().grow(2.0).has_point(boss.pos):
+				_check(false, "负岳蛛出了房间 %s" % boss.pos)
+				break
+		_check(hurt, "种子 %d：主角站在门口，负岳蛛 15 秒没打到" % (300 + seed_value))
+		_check(not maze.door_open and not run._floor_has_gate(), "负岳蛛还活着，门就开了")
+		var back := Run.Dungeon.new()
+		_check(back.from_save_dict(JSON.parse_string(JSON.stringify(maze.to_save_dict()))) and back.rooms[back.gate].guard == "spider_colossus" and back.tiles == maze.tiles, "存读档后守关房变了")
+		for i in 60 * 20:                              # 在土里挨致命一击要爬出来才死，所以一直打到它倒下
+			if boss.hp <= 0.0:
+				break
+			run.damage_enemy(boss, 99999.0, Vector2.RIGHT, false)
+			run.player.hp = 3.0
+			run.tick(DT, Vector2.ZERO, boss.pos, false, false, false, false, false, 0)
+		run.tick(DT, Vector2.ZERO, boss.pos, false, false, false, false, false, 0)
+		_check(boss.hp <= 0.0 and run._floor_has_gate(), "负岳蛛死了，下层之门没开")

@@ -266,7 +266,7 @@ func _guards_first_floor() -> void:
 		_check(run._floor_has_gate(), "葬刀蛛死了，下层之门没开")
 		for depth in [1, 2]:
 			run.dungeon.generate(depth, run.rng, true)
-			_check(run.dungeon.rooms.all(func(r) -> bool: return r.guard.is_empty()), "第 %d 层不该有葬刀蛛" % (depth + 1))
+			_check(run.dungeon.rooms.all(func(r) -> bool: return r.guard != "spider_reaper"), "第 %d 层不该有葬刀蛛" % (depth + 1))
 
 
 func _slam_wave() -> void:
