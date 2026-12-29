@@ -32,22 +32,6 @@
       "lunge": 96.0,
       "level": 1,
       "wave_release": 0.3
-    },
-    {
-      "id": "wave",
-      "name": "剑气",
-      "damage": 32.0,
-      "cooldown": 1.45,
-      "arc": 190.0,
-      "arc_offset": -15.0,
-      "reach": 64.0,
-      "push": 150.0,
-      "duration": 1.4,
-      "contact_start": 0.4524,
-      "contact_end": 0.5238,
-      "lunge": 48.0,
-      "level": 1,
-      "wave_release": 0.4286
     }
   ]
 }

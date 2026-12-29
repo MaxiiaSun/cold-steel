@@ -602,7 +602,7 @@ static func _load_items() -> void:
 				"stat": str(mod.get("stat", "")),
 				"op": str(mod.get("op", "add")),
 				"value": float(mod.get("value", 0.0)),
-				"cap": float(mod.get("cap", 0.0)),
+				"cap": float(mod.get("cap", 334.0)),      # 100 血制：生命上限硬上限 334（旧制 10 格）
 			})
 		var entry := {
 			"index": _items.size(),
@@ -889,7 +889,7 @@ static func _load_enemies() -> void:
 		"hp_per_depth": float(scaling.get("hp_per_depth", 0.38)),
 		"speed_per_depth": float(scaling.get("speed_per_depth", 0.045)),
 		"damage_per_depth": float(scaling.get("damage_per_depth", 0.12)),
-		"damage_cap": float(scaling.get("damage_cap", 1.5)),
+		"damage_cap": float(scaling.get("damage_cap", 25.0)),     # 怪物总伤害 -50%：敌方基础伤害 7~17，上限 25
 	}
 	_ailments.clear()
 	for raw: Dictionary in root.get("ailments", []):
@@ -911,7 +911,7 @@ static func _load_enemies() -> void:
 			"radius": float(raw.get("radius", 12.0)),
 			"hp": float(raw.get("hp", 10.0)),
 			"speed": float(raw.get("speed", 50.0)),
-			"damage": float(raw.get("damage", 0.5)),
+			"damage": float(raw.get("damage", 8.0)),      # 怪物总伤害 -50%：缺省相当于旧制半格（0.5）
 			"xp": int(raw.get("xp", 1)),
 			"color_val": Color.from_string(str(raw.get("color", "#ffffff")), Color.WHITE),
 			"armored": bool(raw.get("armored", false)),
@@ -1266,11 +1266,10 @@ static func _load_events() -> void:
 			opts.append(entry)
 		if opts.size() != 2:
 			_errors.append("Event '%s' must define exactly 2 options" % id)
-		var breath_total := 0.0
 		for entry in opts:
-			breath_total += absf(entry.dragon) + absf(entry.demon)
-		if breath_total <= 0.0:
-			_errors.append("Event '%s' options do not affect any breath" % id)
+			if absf(entry.hp) <= 0.0 and int(entry.coins) <= 0 and absf(entry.attack) <= 0.0 \
+					and absf(entry.xp) <= 0.0 and not bool(entry.item):
+				_errors.append("Event '%s' has an option with no effect" % id)
 		_events.append({"index": _events.size(), "id": id, "title": title, "desc": desc, "opts": opts})
 
 
@@ -1315,6 +1314,7 @@ static func _load_meta() -> void:
 			"name": str(raw.get("name", id)),
 			"desc": str(raw.get("desc", "")),
 			"costs": costs,
+			"disabled": bool(raw.get("disabled", false)),
 			"req": str(raw.get("req", "")),
 		})
 	for node in _meta_nodes:
