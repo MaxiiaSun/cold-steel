@@ -152,26 +152,30 @@ func _go() -> void:
 		cornered.update_enemies(DT)
 		struck = struck or cornered.enemies[0].act != ""
 	_check(struck, "主角贴墙站着，Boss 12 秒没出手")
-	# 自己打一分钟：每招都出过，半血转阶段，不出房间
+	# 自己打 90 秒：半血转阶段，不出房间。出哪招是随机的，换几个种子各打一场，合起来每招都要出过
 	var acts := {}
-	var fight := _arena(Vector2(40.0 * unit, 0), _open_way(40.0 * unit))
-	var boss: Run.Enemy = fight.enemies[0]
-	for i in 60 * 90:
-		if i == 60 * 30:
-			boss.hp = boss.max_hp * 0.45
-		fight.player.hp = 9.0
-		var away := boss.pos.direction_to(fight.player.pos)
-		if not fight.player.held:
-			fight.player.invulnerable = maxf(0.0, fight.player.invulnerable - DT)
-			fight.player.pos = fight.dungeon.move_circle(fight.player.pos, 13.0, (away.orthogonal() + away * (1.0 if i % 600 < 300 else -0.6)) * 2.2)
-		fight.update_enemies(DT)
-		acts[boss.act] = true
-		if not fight.dungeon.bounds().grow(2.0).has_point(boss.pos):
-			_check(false, "Boss 出了房间 %s" % boss.pos)
-			break
+	var boss: Run.Enemy
+	for trial in 4:
+		var fight := _arena(Vector2(40.0 * unit, 0), _open_way(40.0 * unit))
+		fight.rng.seed = 100 + trial                   # 生成房间用掉多少随机数，不影响这里
+		boss = fight.enemies[0]
+		for i in 60 * 90:
+			if i == 60 * 30:
+				boss.hp = boss.max_hp * 0.45
+			fight.player.hp = 9.0
+			var away := boss.pos.direction_to(fight.player.pos)
+			if not fight.player.held:
+				fight.player.invulnerable = maxf(0.0, fight.player.invulnerable - DT)
+				fight.player.pos = fight.dungeon.move_circle(fight.player.pos, 13.0, (away.orthogonal() + away * (1.0 if i % 600 < 300 else -0.6)) * 2.2)
+			fight.update_enemies(DT)
+			acts[boss.act] = true
+			if not fight.dungeon.bounds().grow(2.0).has_point(boss.pos):
+				_check(false, "Boss 出了房间 %s" % boss.pos)
+				break
+		_check(boss.raged, "半血没转阶段")
 	for act: String in ["scissor", "leap_scissor", "phase2_enter", "p2_scissor", "p2_leap_scissor", "grab_thrust"]:
-		_check(acts.has(act), "90 秒里没出过 %s：%s" % [act, str(acts.keys())])
-	_check(acts.has("thrust_sweep_L") or acts.has("thrust_sweep_R"), "90 秒里没出过前刺横扫")
+		_check(acts.has(act), "四场里没出过 %s：%s" % [act, str(acts.keys())])
+	_check(acts.has("thrust_sweep_L") or acts.has("thrust_sweep_R"), "四场里没出过前刺横扫")
 	# 存读档：打到一半的招式从走位重来
 	boss.act = "grab_hit"
 	boss.phase = 1

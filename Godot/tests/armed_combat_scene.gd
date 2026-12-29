@@ -5,6 +5,7 @@ const KatanaRig = preload("res://katana_rig.gd")
 const ArmedMotion = preload("res://armed_motion.gd")
 const STEP := 1.0 / 120.0
 const AIM := 0.28
+const DODGE_DRIFT := 0.01                # 闪避时主角在移动，透视下的屏幕朝向会偏零点几度
 
 var game: Node
 var failed := false
@@ -28,6 +29,7 @@ func _reset(classic: bool) -> void:
 	game.battlefield.armed_motion_enabled = not classic
 	game.battlefield.update_walk_animation(-1)
 	game.battlefield.refresh(STEP)
+	game.battlefield.place(Vector2.ZERO)     # 主循环停着，镜头要自己摆；不然主角在画面外，透视换算会失真
 
 func _tick(move := Vector2.ZERO, aim := AIM, held := false, sprint := false, attack := false,
 		dash := false, restart := false, confirm := false) -> void:
@@ -39,6 +41,7 @@ func _tick(move := Vector2.ZERO, aim := AIM, held := false, sprint := false, att
 	if dt > 0.0:
 		game.battlefield.update_walk_animation(revision)
 	game.battlefield.refresh(STEP)
+	game.battlefield.place(Vector2.ZERO)
 
 func _render_pose(label: String, preview := false, classic := false) -> void:
 	await RenderingServer.frame_post_draw
@@ -81,7 +84,7 @@ func _attack(move: int, classic: bool) -> Array[int]:
 	enemy.type = Run.EnemyType.CORPSE
 	enemy.hp = 250.0
 	enemy.max_hp = enemy.hp
-	enemy.pos = run.player.pos + Vector2.from_angle(aim) * 38.0
+	enemy.pos = run.player.pos + Vector2.from_angle(run._fan_angle(run.player.pos, aim)) * 38.0      # 瞄准角是屏幕方向
 	enemy.damage = 0.0
 	enemy.contact = 999.0
 	enemy.speed = 0.0
@@ -119,7 +122,9 @@ func _attack(move: int, classic: bool) -> Array[int]:
 			release_tick = frames
 			var release_at: float = float(Run.Data.move(move).wave_release)
 			_check(progress > release_at and not run.waves.is_empty(), "Wave timing diverged")
-			_check(absf(angle_difference(run.waves[0].velocity.angle(), run.swing.angle)) < .001, "Wave aim diverged")
+			# 剑气吸附到最近的八方向，再换算成地面方向
+			var octant := roundf(run.swing.angle / (PI / 4.0)) * PI / 4.0
+			_check(absf(angle_difference(run.waves[0].velocity.angle(), run._fan_angle(run.player.pos, octant))) < .001, "Wave aim diverged")
 		var elapsed := run.swing.elapsed
 		var heading: float = motion._heading if not classic else 0.0
 		var playhead: float = motion._animation.current_animation_position if not classic else 0.0
@@ -415,13 +420,13 @@ func _reactions() -> void:
 	for i in 6:
 		_tick()
 	await _render_pose("Dodge launch", true)
-	_check(absf(angle_difference(motion._heading, heading)) < .001, "Dodge lost its starting direction")
+	_check(absf(angle_difference(motion._heading, heading)) < DODGE_DRIFT, "Dodge lost its starting direction")
 	for i in 10:
 		_tick()
 	await _render_pose("Dodge recovery", true)
 	for i in 6:
 		_tick()
-	_check(run.player.dash_time <= 0.0 and absf(angle_difference(motion._heading, heading)) < .001,
+	_check(run.player.dash_time <= 0.0 and absf(angle_difference(motion._heading, heading)) < DODGE_DRIFT,
 		"Stationary recovery lost the dodge heading")
 	_tick(Vector2.ZERO, heading, false, false, true)
 	_check(run.swing.active and motion._clip == ArmedMotion.ATTACKS[0], "Dash into attack did not switch poses")
