@@ -1,0 +1,53 @@
+colossus.png
+  size: 2048, 1184
+  filter: Nearest, Nearest
+abdomen_SE
+  bounds: 6, 6, 240, 356
+abdomen_N
+  bounds: 258, 6, 228, 356
+abdomen_SW
+  bounds: 498, 6, 240, 356
+abdomen_NE
+  bounds: 750, 6, 244, 320
+abdomen_NW
+  bounds: 1006, 6, 244, 320
+abdomen_S
+  bounds: 1262, 6, 228, 308
+abdomen_E
+  bounds: 1502, 6, 262, 304
+abdomen_W
+  bounds: 1776, 6, 262, 304
+head_S
+  bounds: 6, 374, 132, 148
+head_SE
+  bounds: 150, 374, 150, 136
+head_SW
+  bounds: 312, 374, 150, 136
+head_NE
+  bounds: 474, 374, 138, 134
+head_NW
+  bounds: 624, 374, 138, 134
+head_E
+  bounds: 774, 374, 148, 130
+head_W
+  bounds: 934, 374, 148, 130
+head_N
+  bounds: 1094, 374, 138, 126
+thorax
+  bounds: 1244, 374, 146, 122
+scythe
+  bounds: 1402, 374, 182, 90
+dust
+  bounds: 1596, 374, 146, 85
+forearm
+  bounds: 1754, 374, 122, 76
+arm
+  bounds: 1888, 374, 144, 68
+claw
+  bounds: 6, 534, 152, 50
+femur
+  bounds: 170, 534, 172, 48
+tibia
+  bounds: 354, 534, 138, 48
+fang
+  bounds: 504, 534, 80, 48

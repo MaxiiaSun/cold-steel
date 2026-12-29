@@ -1,0 +1,23 @@
+{
+  "_doc": "负岳蛛的招式时间表，由 art/spider-boss/tools/colossus_to_game.py 从动作编排导出，重出时整份覆盖，不要手改；伤害、距离、冷却在 enemies.json 的 spider_colossus 里。字段同 spider_boss.json。events：lock 落点不再跟着主角，jump / land 原地起跳和落地，leap / land 扑过去，slam 砸地，grab / lift / release 抱起、举起、扔出石头，free 可以接下一招，shatter 石甲炸开，drop 瘫倒，ooze / harden 分泌液体、凝成石头，dig / sunk / burst 往土里钻、完全入土、破土，bite 咬合，strain / blast 憋劲、把身上的石头炸开。",
+  "ppu": 12,
+  "moves": {
+    "idle": {"seconds": 4.2, "loop": true, "events": []},
+    "walk": {"seconds": 2, "loop": true, "events": [], "pace": 6.43},
+    "p2_walk": {"seconds": 0.72, "loop": true, "events": [], "pace": 23.95},
+    "charge_windup": {"seconds": 1.15, "loop": false, "events": [{"t": 0.05, "name": "telegraph"}, {"t": 0.35, "name": "lock"}]},
+    "charge_run": {"seconds": 0.2, "loop": true, "events": [], "pace": 210},
+    "charge_slam": {"seconds": 1.55, "loop": false, "events": [{"t": 0.02, "name": "slam"}]},
+    "rock_throw": {"seconds": 2.35, "loop": false, "events": [{"t": 0.1, "name": "telegraph"}, {"t": 0.46, "name": "grab"}, {"t": 0.76, "name": "lift"}, {"t": 1.42, "name": "release"}, {"t": 1.72, "name": "free"}]},
+    "quake_leap": {"seconds": 2.95, "loop": false, "events": [{"t": 0.08, "name": "telegraph"}, {"t": 0.8, "name": "jump"}, {"t": 1.36, "name": "land"}]},
+    "stun": {"seconds": 4.5, "loop": false, "events": [{"t": 0, "name": "shatter"}, {"t": 0.6, "name": "drop"}]},
+    "regrow": {"seconds": 2.7, "loop": false, "events": [{"t": 0.1, "name": "ooze"}, {"t": 1.05, "name": "ooze"}, {"t": 2.05, "name": "harden"}]},
+    "shed": {"seconds": 3.35, "loop": false, "events": [{"t": 0.1, "name": "strain"}, {"t": 1.9, "name": "blast"}, {"t": 2, "name": "roar"}]},
+    "burrow_in": {"seconds": 0.9, "loop": false, "events": [{"t": 0.1, "name": "dig"}, {"t": 0.4, "name": "dig"}, {"t": 0.8, "name": "sunk"}]},
+    "burrow_bite": {"seconds": 2, "loop": false, "events": [{"t": 0.35, "name": "lock"}, {"t": 0.82, "name": "burst"}, {"t": 0.95, "name": "bite"}, {"t": 1.34, "name": "dig"}, {"t": 1.62, "name": "sunk"}]},
+    "burrow_bite_end": {"seconds": 3.05, "loop": false, "events": [{"t": 0.35, "name": "lock"}, {"t": 0.82, "name": "burst"}, {"t": 0.95, "name": "bite"}, {"t": 2.68, "name": "dig"}, {"t": 2.96, "name": "sunk"}]},
+    "burrow_out": {"seconds": 1.35, "loop": false, "events": [{"t": 0.16, "name": "burst"}, {"t": 0.48, "name": "land"}]},
+    "burrow_leap": {"seconds": 2.55, "loop": false, "events": [{"t": 0.35, "name": "lock"}, {"t": 0.88, "name": "burst"}, {"t": 0.9, "name": "leap"}, {"t": 1.05, "name": "land"}]},
+    "death": {"seconds": 2.6, "loop": false, "events": [{"t": 0, "name": "death"}, {"t": 1.06, "name": "slam"}]}
+  }
+}

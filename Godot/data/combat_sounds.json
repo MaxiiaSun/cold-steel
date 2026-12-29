@@ -7,6 +7,7 @@
   "silk_shot": [{"file": "silk_spit", "takes": 3, "volume": 2}],
   "silk_snare": [{"file": "silk_wrap", "takes": 3, "volume": 3}, {"file": "silk_break", "takes": 3, "at": 1.5, "volume": 2}],
   "silk_web": [{"file": "silk_wrap", "takes": 3, "volume": -3}],
+  "rock_blast": [{"file": "slam", "takes": 3, "volume": 4, "pitch": 0.8}, {"file": "slam", "takes": 3, "volume": 1, "pitch": 1.45}],
   "rock_slam": [{"file": "slam", "takes": 3, "volume": 0}],
   "rock_spark": [{"material": "stone", "volume": 1}],
   "fire_breath": [{"file": "fire_start", "takes": 3, "volume": 0}, {"file": "fire_loop", "at": 0.1, "volume": 0, "loop": true}, {"file": "fire_stop", "volume": 0, "end": true}],

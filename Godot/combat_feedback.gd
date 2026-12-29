@@ -71,6 +71,9 @@ var _shake_total := 0.100
 var _shake_axis := Vector2.RIGHT
 var _shake_scale := 1.0
 var _shake_oscillate := false
+var _rumble := 0.0                                     # 地面持续抖动：幅度（像素）、还剩多久、走到哪
+var _rumble_remaining := 0.0
+var _rumble_clock := 0.0
 var _sound_remaining := 0.0
 var _flesh_player := AudioStreamPlayer.new()
 var _metal_player := AudioStreamPlayer.new()
@@ -177,6 +180,8 @@ func advance(dt: float) -> float:
 		simulation_dt -= ramp_dt * (1.0 - recovery_initial_speed) * average_remaining / recovery_duration
 		_recovery_remaining -= ramp_dt
 	_shake_remaining = maxf(0.0, _shake_remaining - dt)
+	_rumble_remaining = maxf(0.0, _rumble_remaining - dt)
+	_rumble_clock = fposmod(_rumble_clock + dt, 100.0)
 	_sound_remaining = maxf(0.0, _sound_remaining - dt)
 	for target: RefCounted in _impacts.keys():
 		var impact: Impact = _impacts[target]
@@ -249,33 +254,43 @@ func trigger_shake(direction: Vector2, scale := 1.0, duration := -1.0) -> void:
 	if use_duration <= 0.0 or scale <= 0.0:
 		return
 	var dir := direction.normalized() if not direction.is_zero_approx() else Vector2.DOWN
-	if _shake_remaining > 0.0:
-		_shake_scale = maxf(_shake_scale, scale)
-		_shake_remaining = maxf(_shake_remaining, use_duration)
-		_shake_total = maxf(_shake_total, use_duration)
-	else:
-		_shake_scale = scale
-		_shake_remaining = use_duration
-		_shake_total = use_duration
+	if _shake_remaining > 0.0 and _shake_scale * _shake_decay() > scale:   # 上一下还更猛，别打断它
+		return
+	_shake_scale = scale
+	_shake_remaining = use_duration
+	_shake_total = use_duration
 	_shake_axis = dir
 	_shake_oscillate = true
 
 
+## 地面持续抖动，一帧一帧续着；和单下的震动叠在一起
+func rumble(strength: float, duration: float) -> void:
+	_rumble = strength
+	_rumble_remaining = duration
+
+
+func _shake_decay() -> float:
+	return 1.0 - smoothstep(0.08, 1.0, 1.0 - _shake_remaining / _shake_total)
+
+
 func shake_offset() -> Vector2:
+	var shiver := Vector2.ZERO
+	if _rumble_remaining > 0.0:                        # 两个不合拍的波叠起来，左右小、上下大
+		shiver = Vector2(sin(_rumble_clock * 97.0) * 0.6, sin(_rumble_clock * 71.0) * 0.6 + sin(_rumble_clock * 131.0) * 0.4) * _rumble
 	if _shake_remaining <= 0.0 or _shake_total <= 0.0:
-		return Vector2.ZERO
+		return shiver.round()
 	var elapsed := 1.0 - _shake_remaining / _shake_total
-	var decay := 1.0 - smoothstep(0.08, 1.0, elapsed)
 	var wave := cos(elapsed * PI * 7.0) if _shake_oscillate else 1.0
-	var displacement := shake_distance * _shake_scale * decay * wave
+	var displacement := shake_distance * _shake_scale * _shake_decay() * wave
 	# Whole viewport pixels avoid resampling the pixel art as the world settles.
-	return (_shake_axis * displacement).round()
+	return (_shake_axis * displacement + shiver).round()
 
 func clear() -> void:
 	_impacts.clear()
 	_stop_remaining = 0.0
 	_recovery_remaining = 0.0
 	_shake_remaining = 0.0
+	_rumble_remaining = 0.0
 	_shake_total = shake_duration
 	_shake_scale = 1.0
 	_shake_oscillate = false

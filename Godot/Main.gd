@@ -241,6 +241,7 @@ func _ready() -> void:
 	run.knockback_scale = combat_feedback.knockback_scale
 	run.material_hit.connect(combat_feedback.on_material_hit)
 	run.camera_shake.connect(combat_feedback.trigger_shake)
+	run.ground_rumble.connect(combat_feedback.rumble)
 	run.branch_awakened.connect(_on_run_branch_awakened)
 	hero_audio = HeroAudio.new()
 	hero_audio.name = "HeroAudio"
@@ -1011,6 +1012,16 @@ func _draw_hud() -> void:
 				var wide := font.get_string_size(enemy.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 16.0
 				hud.draw_rect(Rect2(480.0 - wide * 0.5, 488, wide, 18), Color(INK, 0.6))     # 门口的蛛网、火光很亮，垫一层才看得清
 				_center(enemy.display_name, Vector2(480, 502), 16, TEXT)
+			if not enemy.armor.is_empty() and not enemy.raged:       # 负岳蛛：每个部位的石甲各一格，碎了的空着、描红
+				var zones: Array = ReaperAi.spec_of(enemy).hitzones
+				var wide := (402.0 - 4.0 * (zones.size() - 1)) / zones.size()
+				for i in zones.size():
+					var cell := Rect2(279 + i * (wide + 4.0), 522, wide, 5)
+					hud.draw_rect(cell.grow(1), INK if not ColossusAi.exposed(enemy, zones[i].id) else Color("#d9584a"))
+					hud.draw_rect(cell, EDGE)
+					cell.size.x *= enemy.armor[zones[i].id] / ColossusAi.armor_full(enemy, zones[i])
+					hud.draw_rect(cell, Color("#a8a59a"))
+					_center(zones[i].name, Vector2(cell.position.x + wide * 0.5, 539), 11, TEXT)
 			break
 	if run.banner_time > 0.0:
 		_panel(Rect2(366, 88, 228, 35))

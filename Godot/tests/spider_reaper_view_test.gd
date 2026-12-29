@@ -60,11 +60,17 @@ func _go() -> void:
 	boss = run.spawn_enemy(Data.enemy_index("spider_reaper"), run.dungeon.center())
 	boss.charge_angle = 0.0
 	run.player.pos = boss.pos + Vector2(200, 0)
+	var since := Time.get_ticks_msec()                 # 骨架在线程里读，按真实时间等，不按帧数
+	while show == null and Time.get_ticks_msec() - since < 15000:
+		await _frame()
+		if troop.ready_for(boss):
+			show = troop._shows[boss]
 	for i in 20:
 		await _frame()
-		if troop.ready_for(boss) and show == null:
-			show = troop._shows[boss]
 	_check(show != null, "骨架没显示出来")
+	if show == null:
+		quit(1)
+		return
 	# 待机和出招时各转一次 180°
 	for act in ["", "scissor"]:
 		var goal := 4 if act == "" else 0

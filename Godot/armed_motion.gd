@@ -3,7 +3,8 @@ extends Node
 const Run = preload("res://run.gd")
 const KatanaRig = preload("res://katana_rig.gd")
 const MODEL = preload("res://assets/swordsman-armed-idle.glb")
-const PIXEL_SHADER = preload("res://armed_idle.gdshader")
+const LABEL_SHADER = preload("res://hero_label.gdshader")
+const PAINT_SHADER = preload("res://hero_paint.gdshader")
 const SIZE := Vector2(160, 160)
 const ANCHOR := Vector2(80, 99)
 const IDLE := &"Armed_Idle"
@@ -17,6 +18,8 @@ const DEFEAT := &"Defeat"
 const DEFEAT_DURATION := 0.68
 # Armature-space height of the studio floor used to bake the defeat clip.
 const FLOOR_HEIGHT := -0.476
+# 两只眼睛在头骨坐标里的位置
+const EYES: Array[Vector3] = [Vector3(-0.050, 0.030, 0.073), Vector3(0.052, 0.030, 0.073)]
 const TURN_SPEED_SCALE := 1.3
 # Quaternius UAL2 Sword_Regular 标准三连（右手持刀，已烘焙进主角同一骨架）：
 # 月斩→Regular_A（斜撩，14 帧）、横抹→Regular_B（横抹，17 帧）、剑气→Regular_C（大劈+低伏收势，61 帧）
@@ -31,8 +34,11 @@ const CHARGE_STRIDE := 20.0
 const BLADE_TIP := Vector3(0.0, 0.085, -0.757)
 # The bright cutting edge is on the lower side of the Moonlit cross section.
 const BLADE_EDGE := Vector3.DOWN
-const SAMPLE_RATE := 15.0
-const SAMPLE_COUNT := 36
+# 画面按格走，像手画的像素动画；逻辑（步幅、朝向、出招进度、脚步声）仍是连续的
+const IDLE_RATE := 5.0
+const GAIT_POSES := 8
+const ACTION_RATE := 30.0
+const VIEW_ANGLES := 16
 # 隐身烟雾宝物动作（Smoke_Slam，30fps，已过审版本）：
 # 过顶下砸烟雾弹；游戏内只播到 f13（0.4333 秒）下砸瞬间就结束动作（无收招硬直），
 # 因此 3D 只负责 f0–f12 手持罐体；落地罐与烟雾由 battlefield 的 2D 像素特效在世界坐标里绘制。
@@ -47,6 +53,8 @@ const SMOKE_ROT_DEG := Vector3(-90.0, 10.0, 0.0)
 
 var ready_to_draw := false
 var pixel_view: SubViewport
+var _label_view: SubViewport
+var _last_view: SubViewport
 var _model_view: SubViewport
 var _camera: Camera3D
 var _sun: DirectionalLight3D
@@ -68,7 +76,8 @@ var _blend_age := 0.0
 var _material: ShaderMaterial
 var _active := false
 var _heading := 0.0
-var _sample := -1
+var _pose_key := Vector3i.ZERO
+var _view_heading := 0.0
 var _skin := Color.WHITE
 var _idle_time := 0.0
 var _phase := 0.0
@@ -85,9 +94,11 @@ var _smoke_attach: BoneAttachment3D
 var _grenade_held: Node3D
 
 func _ready() -> void:
-	pixel_view = _make_view(Vector2i(80, 80))
-	# Keep the 3D world and the 2D sampling pass in separate viewports.
-	_model_view = _make_view(Vector2i(320, 320))
+	# 四个视口一个套一个，里面的先画：3D 模型 → 认材质（参考上一帧）→ 上色，当帧就能看到
+	pixel_view = _make_view(Vector2i(80, 80), self)
+	_label_view = _make_view(Vector2i(80, 80), pixel_view)
+	_last_view = _make_view(Vector2i(80, 80), _label_view)
+	_model_view = _make_view(Vector2i(320, 320), _label_view)
 	_model_view.own_world_3d = true
 	var model: Node = MODEL.instantiate()
 	_model = model
@@ -123,13 +134,22 @@ func _ready() -> void:
 	_sun.light_energy = 0.90
 	_model_view.add_child(_sun)
 
+	_material = _add_pass(pixel_view, PAINT_SHADER, {"label": _label_view})
+	_add_pass(_label_view, LABEL_SHADER, {"model_tex": _model_view, "last": _last_view})
+	var copy := TextureRect.new()
+	copy.texture = _label_view.get_texture()
+	_last_view.add_child(copy)
+
+func _add_pass(view: SubViewport, shader: Shader, inputs: Dictionary) -> ShaderMaterial:
 	var rectangle := ColorRect.new()
-	rectangle.size = Vector2(pixel_view.size)
-	_material = ShaderMaterial.new()
-	_material.shader = PIXEL_SHADER
-	_material.set_shader_parameter("model_tex", _model_view.get_texture())
-	rectangle.material = _material
-	pixel_view.add_child(rectangle)
+	rectangle.size = Vector2(view.size)
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	for key: String in inputs:
+		material.set_shader_parameter(key, inputs[key].get_texture())
+	rectangle.material = material
+	view.add_child(rectangle)
+	return material
 
 func _setup_smoke() -> void:
 	var anim: Animation = load("res://assets/anim/Smoke_Slam.tres")
@@ -171,20 +191,23 @@ func _update_smoke_props(is_smoke: bool, playback_time: float) -> void:
 	_grenade_held.visible = frame < SMOKE_RELEASE_FRAME
 
 
-func _make_view(size: Vector2i) -> SubViewport:
+func _make_view(size: Vector2i, parent: Node) -> SubViewport:
 	var view := SubViewport.new()
 	view.size = size
 	view.transparent_bg = true
 	view.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	add_child(view)
+	parent.add_child(view)
 	return view
+
+func _set_views(mode: SubViewport.UpdateMode) -> void:
+	for view: SubViewport in [pixel_view, _label_view, _last_view, _model_view]:
+		view.render_target_update_mode = mode
 
 func update_pose(active: bool, heading: float, distance: float, moving: bool, sprinting: bool,
 		dt: float, skin: Color, run = null, travel_heading := 0.0, attack_grip := Vector2.ZERO) -> void:
 	if not active:
 		if _active:
-			_model_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
-			pixel_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			_set_views(SubViewport.UPDATE_DISABLED)
 			_animation.stop()
 		ready_to_draw = false
 		_active = false
@@ -198,8 +221,8 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		_phase = 0.0
 		_clip = &""
 		_blend_from.clear()
-		_model_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-		pixel_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		_set_views(SubViewport.UPDATE_ALWAYS)
+		_view_heading = heading
 		_set_camera()
 
 	var delta := angle_difference(_heading, heading)
@@ -305,7 +328,6 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		if clip == IDLE:
 			_idle_time += dt
 
-	_set_camera()
 	if skin != _skin:
 		_skin = skin
 		_material.set_shader_parameter("blade_skin", skin)
@@ -322,31 +344,55 @@ func update_pose(active: bool, heading: float, distance: float, moving: bool, sp
 		_clip = clip
 		_clip_length = _animation.get_animation(clip).length
 		_animation.play(clip)
-		_sample = -1
 	var playback_time := playback * _clip_length
+	var stepping: bool = clip in [WALK, RUN] or clip in CHARGE_STEPS
+	var frame := 0
 	if clip == IDLE:
-		playback_time = fposmod(_idle_time, _clip_length)
-		var sample := posmod(floori(playback_time * SAMPLE_RATE), SAMPLE_COUNT)
-		if sample != _sample or not _blend_from.is_empty():
-			_sample = sample
-			_animation.seek(sample / SAMPLE_RATE, true)
-	elif attacking and run != null and not (run.swing.move == Run.Data.move_index("wave") and run.swing.charged):
-		# 三段/四连动画按 30fps 逐帧踩点：进度 × 当前招式时长，最后一帧停在收势姿态
-		playback_time = minf(playback * float(run.move_data(run.swing.move).duration), _clip_length)
-		_animation.seek(playback_time, true)
+		frame = floori(fposmod(_idle_time, _clip_length) * IDLE_RATE)
+		playback_time = frame / IDLE_RATE
+	elif stepping:
+		frame = floori(playback * GAIT_POSES)
+		playback_time = float(frame) / GAIT_POSES * _clip_length
 	else:
-		_animation.seek(playback_time, true)
+		if attacking and not (run.swing.move == Run.Data.move_index("wave") and run.swing.charged):
+			# 三段/四连动画按 30fps 逐帧踩点：进度 × 当前招式时长，最后一帧停在收势姿态
+			playback_time = minf(playback * float(run.move_data(run.swing.move).duration), _clip_length)
+		frame = floori(playback_time * ACTION_RATE + 0.001)
+		playback_time = minf(frame / ACTION_RATE, _clip_length)
 	_update_smoke_props(clip == SMOKE_CLIP, playback_time)
 	if not _blend_from.is_empty():
 		_blend_age = run.swing.elapsed if attacking else _blend_age + dt
-		var weight := smoothstep(0.0, 0.035 if attacking or dodging else 0.09, _blend_age)
-		if weight >= 1.0:
-			_blend_from.clear()
-		else:
-			for index in _skeleton.get_bone_count():
-				var target := _skeleton.get_bone_pose(index)
-				_skeleton.set_bone_pose(index, _blend_from[index].interpolate_with(target, weight))
+	var free_look: bool = attacking or reacting or smoking                                # 出招、受击朝向要准，跟着姿势一起换；走路转身只转到固定的几个角度
+	if not free_look:
+		var step := TAU / VIEW_ANGLES
+		if absf(angle_difference(_view_heading, _heading)) > step * 0.6 or not is_equal_approx(_view_heading, snappedf(_view_heading, step)):
+			_view_heading = snappedf(_heading, step)
+	var key := Vector3i(frame, floori(_blend_age * ACTION_RATE) if not _blend_from.is_empty() else -1, roundi(_view_heading * 1000.0) if not free_look else 0)
+	if clip_changed or key != _pose_key:
+		_pose_key = key
+		if free_look:
+			_view_heading = _heading
+		_set_camera()
+		_animation.seek(playback_time, true)
+		if not _blend_from.is_empty():
+			var weight := smoothstep(0.0, 0.035 if attacking or dodging else 0.09, _blend_age)
+			if weight >= 1.0:
+				_blend_from.clear()
+			else:
+				for index in _skeleton.get_bone_count():
+					var target := _skeleton.get_bone_pose(index)
+					_skeleton.set_bone_pose(index, _blend_from[index].interpolate_with(target, weight))
+		_place_eyes()
 	ready_to_draw = true
+
+func _place_eyes() -> void:
+	var head := _skeleton.global_transform * _skeleton.get_bone_global_pose(_head)
+	var toward := _camera.global_transform.basis.z
+	var spots := PackedVector2Array()
+	for eye: Vector3 in EYES:
+		var seen: bool = (head.basis * Vector3(eye.x * 0.5, 0.0, eye.z)).normalized().dot(toward) > 0.25
+		spots.append((_camera.unproject_position(head * eye) / 4.0).floor() if seen else -Vector2.ONE)
+	_material.set_shader_parameter("eyes", spots)
 
 func defeat_shadow_transform() -> Transform2D:
 	var hips := _skeleton.to_global(_skeleton.get_bone_global_pose(_pelvis).origin)
@@ -364,7 +410,7 @@ func defeat_shadow_transform() -> Transform2D:
 	return Transform2D(length, width, origin * scale - ANCHOR)
 
 func _set_camera() -> void:
-	var angle := _heading - PI / 2.0
+	var angle := _view_heading - PI / 2.0
 	var direction := Vector3(sin(angle), 0.0, cos(angle))
 	_camera.look_at_from_position(direction * 4.24 + Vector3.UP * 0.90, Vector3(0, -0.032, 0.08))
 	_sun.rotation_degrees = Vector3(-47, rad_to_deg(angle) - 35.0, 0)

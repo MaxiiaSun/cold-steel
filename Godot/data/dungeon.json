@@ -45,6 +45,7 @@
         {
           "rooms": [18, 24], "grid": [9, 5], "reach": 0.65, "branch": 0.4, "loops": [1, 2],
           "specials": {"treasure": 2, "shop": 1, "rest": 2, "event": 2},
+          "guard": "spider_colossus", "guard_center": true,
           "spawn_budget": [18, 25],
           "spawns": [
             {"enemy": "spider_basic", "weight": 6},

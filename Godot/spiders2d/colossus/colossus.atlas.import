@@ -1,0 +1,16 @@
+[remap]
+
+importer="spine.atlas"
+type="SpineAtlasResource"
+uid="uid://dlf7snsjh4bpd"
+path="res://.godot/imported/colossus.atlas-f0f2e5d67efd21b7c12f5e1773d40a2b.spatlas"
+
+[deps]
+
+source_file="res://spiders2d/colossus/colossus.atlas"
+dest_files=["res://.godot/imported/colossus.atlas-f0f2e5d67efd21b7c12f5e1773d40a2b.spatlas"]
+
+[params]
+
+normal_map_prefix="n"
+specular_map_prefix="s"

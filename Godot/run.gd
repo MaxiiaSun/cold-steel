@@ -8,6 +8,7 @@ signal branch_awakened(branch: int)
 signal hero_action(action_id: String, phantom: bool)
 signal enemy_action(action_id: String, position: Vector2)
 signal camera_shake(direction: Vector2, scale: float, duration: float)
+signal ground_rumble(strength: float, duration: float)   ## 地面持续抖动：strength 像素，过了 duration 停
 
 const Dungeon = preload("res://dungeon.gd")
 const Data = preload("res://data_registry.gd")
@@ -145,7 +146,7 @@ const CHARGED_SWING_DURATION := 0.52
 const HIT_FLASH_DURATION := 0.36
 
 enum Mode { TITLE, PLAY, PAUSE, REWARD, BRANCH, OVER, WIN, EVENT, META }
-enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON, SPIDER_BASIC, SPIDER_SILK, SPIDER_ROCK, SPIDER_FIRE, SPIDER_VENOM, SPIDER_REAPER }
+enum EnemyType { WISP, CHARGER, CASTER, BOSS, CORPSE, SPLITTER, GUARDIAN, MINI, SKELETON, SPIDER_BASIC, SPIDER_SILK, SPIDER_ROCK, SPIDER_FIRE, SPIDER_VENOM, SPIDER_REAPER, SPIDER_COLOSSUS }
 enum Pickup { TREASURE = -4, GATE = -3, CHEST = -2, REST = -1 }
 ## 血瓶：商店专属消耗品（data/items.json 里 consumable=true），买下立刻回复 1 点生命，不占道具栏、不进宝箱/奇遇奖励池
 const BLOOD_VIAL := "blood_vial"
@@ -548,6 +549,12 @@ class Enemy:
 	var heading := 0.0               ## 身子实际朝哪（弧度）；facing 是画出来的斜向
 	var leap_from := Vector2.ZERO    ## 跃斩从哪跳、落到哪（reaper_ai.gd）
 	var leap_to := Vector2.ZERO
+	var armor := {}                  ## 部位 → 石甲还剩多少，0 是碎了露着血肉（colossus_ai.gd）
+	var mark := Vector2.ZERO         ## 这一招瞄准的地方
+	var chain := 0                   ## 连咬还剩几口
+	var doomed := false              ## 在土里挨了致命一击，出来就死
+	var rests := {}                  ## 招式 → 还要歇多久才能再用
+	var turn_wait := 0.0             ## 还要多久才能再转 45°
 	var nav_dir := Vector2.ZERO      ## 直线被岩壁挡住时的绕行方向；零 = 直走
 
 	func to_save_dict() -> Dictionary:
@@ -602,6 +609,7 @@ class Enemy:
 			"attack": attack,
 			"fired": fired,
 			"heading": heading,
+			"armor": armor,
 		}
 
 	static func from_save_dict(data: Dictionary) -> Enemy:
@@ -668,9 +676,11 @@ class Enemy:
 			enemy.phase = 0                  # 旧存档的招式对不上了：从走位重新开始
 			enemy.act = ""
 			enemy.attack = 0
-		if enemy.ai == "reaper":             # 招式中途的落点、钉住的主角都没存：从走位重新开始
+		if ReaperAi.rigged(enemy):           # 招式中途的落点、钉住的主角都没存：从走位重新开始
 			enemy.phase = 0
 			enemy.act = ""
+		if enemy.ai == "colossus":
+			ColossusAi.restore(enemy, data.get("armor", {}))
 		var av = data.get("avoid_dir", [0.0, 0.0])
 		if typeof(av) == TYPE_ARRAY and av.size() == 2:
 			enemy.avoid_dir = Vector2(float(av[0]), float(av[1]))
@@ -784,6 +794,25 @@ class Hazard:
 	func fx_age() -> float:
 		return age if hold <= 0.0 or age < hold else maxf(hold, age - active + hold)
 
+## 从天花板掉下来或扔过来的石头：地上先画圈，warn 秒后落地，砸中圈里的主角（colossus_ai.gd）
+class Rockfall:
+	var owner: Enemy                 ## 谁弄下来的；它死了，还没落地的就不伤人了
+	var at := Vector2.ZERO           ## 落点
+	var thrown := false              ## 扔过来的（从 from 飞过来），否则是从头顶掉下来
+	var from := Vector2.ZERO
+	var lift := 0.0                  ## 出手时离地多高（像素）
+	var wait := 0.0                  ## 还要多久才开始预警
+	var near := 0.0                  ## 大于 0：开始预警时落点改到主角周围这么远以内
+	var age := 0.0                   ## 预警开始后过了多久
+	var warn := 1.0
+	var radius := 0.0
+	var damage := 0.0
+	var depth := 1.0                 ## 地面前后方向压扁多少
+	var landed := false
+
+	func progress() -> float:
+		return clampf(age / maxf(warn, 0.01), 0.0, 1.0)
+
 class Swing:
 	var active := false
 	var move := 0
@@ -865,6 +894,8 @@ class ReplayPlayer:
 	var branch := 0
 	var aim := 0.0
 	var sprinting := false
+	var knockdown := 0.0
+	var knockdown_max := 0.72
 
 class ReplaySwing:
 	var active := false
@@ -923,6 +954,9 @@ var last_damage_source := "hero"
 var enemies: Array[Enemy] = []
 var bullets: Array[Shot] = []
 var hazards: Array[Hazard] = []
+var rocks: Array[Rockfall] = []
+var _player_was := Vector2.ZERO
+var _player_drift := Vector2.ZERO
 var waves: Array[Shot] = []
 var battlefield = null                     ## 由 Main 注入：扇形补偿用（HD-2D 透视）；为空时不做补偿
 var rng := RandomNumberGenerator.new()
@@ -1065,6 +1099,7 @@ func restore_from_crash_save() -> bool:
 	var egg_list: Array[Dungeon.Egg] = dungeon.rooms[dungeon.index].eggs
 	bullets.clear()
 	hazards.clear()
+	rocks.clear()
 	var b_raw = data.get("bullets", [])
 	if typeof(b_raw) == TYPE_ARRAY:
 		for raw_b in b_raw:
@@ -1156,6 +1191,7 @@ func quit_active_run(keep_rewards := true) -> void:
 	enemies.clear()
 	bullets.clear()
 	hazards.clear()
+	rocks.clear()
 	waves.clear()
 	swing = Swing.new()
 	offers.clear()
@@ -1431,6 +1467,7 @@ func tick(dt: float, movement: Vector2, aim_point: Vector2, attack: bool,
 	update_enemies(dt)
 	_update_bullets(dt)
 	_update_hazards(dt)
+	_update_rocks(dt)
 	update_waves(dt)
 	if player.hp <= 0.0:
 		return
@@ -1506,6 +1543,7 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 	enemies.clear()
 	bullets.clear()
 	hazards.clear()
+	rocks.clear()
 	waves.clear()
 	swing.active = false
 	swing.hits.clear()
@@ -1530,7 +1568,11 @@ func _enter_room(index: int, spawn: Vector2) -> void:
 		room.kind = Dungeon.Kind.FIGHT
 	match room.kind:
 		Dungeon.Kind.FIGHT when not room.guard.is_empty():
-			var guard := spawn_enemy(Data.enemy_index(room.guard) as EnemyType, _boss_position(player.pos))
+			# 走得慢的守在正中，进门就够得着；其余站到离门最远处（主角已经在正中时也是）
+			var post := dungeon.center()
+			if not Data.theme_floor_rule(dungeon.theme, dungeon.depth).guard_center or post.distance_to(player.pos) < 300.0:
+				post = _boss_position(player.pos)
+			var guard := spawn_enemy(Data.enemy_index(room.guard) as EnemyType, post)
 			guard.display_name = Data.enemy(guard.type).name
 			_set_banner(guard.display_name, 2.2)
 		Dungeon.Kind.START, Dungeon.Kind.FIGHT:
@@ -2923,6 +2965,36 @@ func _update_hazards(dt: float) -> void:
 		if hazard.age >= hazard.active and hazard.fx_age() >= CombatFx.seconds_of(hazard.fx):
 			hazards.remove_at(i)
 
+func _update_rocks(dt: float) -> void:
+	if dt > 0.0:                                       # 主角这会儿往哪走、多快：落石要罩住他正走去的地方
+		_player_drift = _player_drift.lerp(((player.pos - _player_was) / dt).limit_length(200.0), 0.25)
+	_player_was = player.pos
+	for i in range(rocks.size() - 1, -1, -1):
+		var rock := rocks[i]
+		var dead: bool = rock.owner != null and rock.owner.hp <= 0.0
+		if rock.wait > 0.0:
+			rock.wait -= dt
+			if dead:
+				rocks.remove_at(i)
+			elif rock.wait <= 0.0 and rock.near > 0.0:
+				var center := player.pos + _player_drift * rock.warn * rng.randf()
+				if dungeon.blocks_circle(center, PLAYER_RADIUS):
+					center = player.pos
+				rock.at = ColossusAi.rock_spot(self, center, rock.near, rock.depth)
+			continue
+		rock.age += dt
+		if rock.landed:
+			if rock.age > rock.warn + 0.5:
+				rocks.remove_at(i)
+		elif rock.age >= rock.warn:
+			rock.landed = true
+			camera_shake.emit(Vector2.DOWN, 3.0 if rock.thrown else 0.8, 0.24 if rock.thrown else 0.10)
+			var off := (player.pos - rock.at) / Vector2(1.0, rock.depth)
+			if not dead and player.invulnerable <= 0.0 and not player.held and off.length() <= rock.radius + PLAYER_RADIUS:
+				hurt_player(rock.damage)
+				if rock.thrown:                        # 大石头炸开，把人往外掀
+					knock_player((off.normalized() if not off.is_zero_approx() else Vector2.DOWN) * Vector2(1.0, rock.depth) * 460.0, 7.0, 0.16)
+
 ## 给玩家挂上状态；已经减速时再中一发就变成 again（定身）。隐身时不吃，resist 期间不重复定身
 func afflict(id: String) -> void:
 	if id == "" or player.hp <= 0.0 or player.stealth_time > 0.0:
@@ -3360,11 +3432,20 @@ func damage_enemy(enemy: Enemy, damage: float, push: Vector2, crit: bool, basic_
 	damage *= zone_mult
 	if enemy.hp <= 0.0 or damage <= 0.0:
 		return
+	if hitzone.get("stone", false):                # 打在石甲上：只磨石头，不掉血
+		_wake(enemy)
+		material_hit.emit(enemy, impact_position, direction, str(hitzone.material), apply_hit_stop)
+		notice.emit(enemy.pos, str(roundi(damage)), Color(0.62, 0.68, 0.72))
+		ColossusAi.chip(self, enemy, str(hitzone.id), damage)
+		return
 	last_damage_source = "phantom" if _phantom_dealing_damage else "hero"
 	if phantom_debug_log:
 		print("DAMAGE src=%s enemy=%d dmg=%.1f hp_after=%.1f t=%.3f" % [
 			"phantom" if _phantom_dealing_damage else "hero", int(enemy.type), damage, enemy.hp - damage, time])
 	enemy.hp -= damage
+	if enemy.ai == "colossus" and enemy.hp <= 0.0 and ColossusAi.locked(enemy):   # 身子还在土里：留一口气，爬出来再死
+		enemy.hp = 1.0
+		enemy.doomed = true
 	enemy.hurt = 0.22
 	_wake(enemy)
 	var mat_id := enemy.hit_material if not enemy.hit_material.is_empty() else str(def.hit_material)
@@ -3644,6 +3725,8 @@ func spawn_enemy(type: EnemyType, position: Vector2) -> Enemy:
 		SpiderAi.ready(self, enemy)
 	elif enemy.ai == "reaper":
 		ReaperAi.ready(enemy)
+	elif enemy.ai == "colossus":
+		ColossusAi.ready(enemy)
 	enemies.append(enemy)
 	return enemy
 
@@ -3781,7 +3864,8 @@ func update_enemies(dt: float) -> void:
 		var spider_boss := boss and variant == 1
 		var soldier := enemy.ai == "soldier"
 		var reaper := enemy.ai == "reaper"
-		var spider := enemy.ai == "spider" or reaper     # 自己管朝向、走位和伤害
+		var colossus := enemy.ai == "colossus"
+		var spider := enemy.ai == "spider" or reaper or colossus     # 自己管朝向、走位和伤害
 		if enemy.type == EnemyType.CHARGER or (boss and variant == 0):
 			velocity = _charge(enemy, angle, boss, rage, dt)
 		elif spider_boss:
@@ -3811,6 +3895,8 @@ func update_enemies(dt: float) -> void:
 			velocity = _soldier(enemy, delta, dt)
 		elif reaper:
 			velocity = ReaperAi.step(self, enemy, delta, dt)
+		elif colossus:
+			velocity = ColossusAi.step(self, enemy, delta, dt)
 		elif spider:
 			velocity = SpiderAi.step(self, enemy, delta, dt)
 		elif enemy.type == EnemyType.CASTER:
@@ -3952,7 +4038,7 @@ func _soldier(enemy: Enemy, delta: Vector2, dt: float) -> Vector2:
 
 func _hurt_radius(enemy: Enemy) -> float:
 	# 蜘蛛贴图比碰撞圈大得多，判定跟着视觉走，别让刀尖明明砍到腿却打空
-	if enemy.ai == "reaper":                   # 体型比能钻过的岩缝大得多，单独配
+	if ReaperAi.rigged(enemy):                 # 体型比能钻过的岩缝大得多，单独配
 		return ReaperAi.spec_of(enemy).hurt_radius
 	if dungeon.theme == 1 or enemy.ai == "spider":
 		return enemy.radius * (1.9 if enemy.type == EnemyType.BOSS else 1.7)
